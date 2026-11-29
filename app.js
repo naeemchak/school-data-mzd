@@ -316,7 +316,7 @@ V.staff = () => {
     <div class="sub">${outOfTitle(e) ? esc(e.own_designation) + ' <span class="badge w">' + (e.placement === 'Current charge basis' ? 'current charge' : e.placement === 'Officiating basis' ? 'officiating' : BASES.includes(e.placement) ? 'against' : 'basis not stated') + ': ' + esc(e.designation) + ' post</span>' : esc(e.designation)} · BPS ${esc(e.post_bps)}${e.personal_bps && e.personal_bps !== e.post_bps ? ' (personal ' + esc(e.personal_bps) + ')' : ''} · ${esc(e.service_status)}
     ${e.charge_type ? '<br><span class="badge">' + esc(e.charge_type) + ': ' + esc(e.charge_designation) + '</span>' : ''}
     ${e.attached_here ? '<br><span class="badge w">Surplus · attached here from ' + esc(e.emis) + '</span>' : e.attached_to ? '<br><span class="badge w">Surplus · attached to ' + esc(e.attached_to) + '</span>' : e.surplus ? '<br><span class="badge w">' + esc(e.surplus) + (e.salary_source ? ' · salary: ' + esc(e.salary_source) : '') + '</span>' : ''}</div></div>
-    <span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${e.verified === 'Verified' ? 'Verified' : 'Unverified'}</span></div>`).join('');
+    ${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${e.verified === 'Verified' ? 'Verified' : 'Unverified'}</span></div>`).join('');
   // requests from other institutions for this institution's staff: confirm relieving or reject
   const out = (d.transfersOut || []).filter(t => t.status === 'Awaiting outgoing institution').map(t =>
     `<div class="it"><div class="grow"><b>${esc(t.name)}</b> · ${esc(t.designation)}<div class="sub">Requested by ${esc(t.to_name)} · order ${esc(t.order_no)}${t.order_date ? ' dt ' + esc(dmy(t.order_date)) : ''} · joined there ${esc(dmy(t.joined_on))}</div>
@@ -330,6 +330,7 @@ V.staff = () => {
   <button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button>
   <button class="btn alt" onclick="go('receive')">Receive transferred employee</button>
   ${pend.length ? `<div class="msg w">${pend.length} staff entr${pend.length > 1 ? 'ies' : 'y'} waiting to be sent.</div>` : ''}
+  ${d.employees.some(e => (e.missing || []).length) ? `<div class="msg w">${d.employees.filter(e => (e.missing || []).length).length} staff record${d.employees.filter(e => (e.missing || []).length).length > 1 ? 's have' : ' has'} details missing. Officers can verify a record only when it is complete. <a href="#" onclick="go('missing');return false">See what is missing</a></div>` : ''}
   <div class="list">${list || '<p class="muted">No employee on the register yet. Use “First-time entry” for each employee who is not yet in the database.</p>'}</div></div>
   <div class="card"><div class="db-sh rhead"><h3>Staff not on posts (${(d.community || []).length})</h3><span class="rbtn"><button class="btn alt" onclick="go('ct',{})">+ Add</button></span></div>
   <p class="muted">Community Teachers, contingent paid staff (Naib Qasid, Chowkidar…) and others working here without a sanctioned post. Not counted against posts; marked in attendance. Government employees go in the register above.</p>
@@ -337,6 +338,21 @@ V.staff = () => {
   ${out ? `<div class="card"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
   ${inc ? `<div class="card"><h2>Incoming transfers</h2><p class="muted">The record comes here after the outgoing institution confirms relieving and the AEO / DDEO / DEO office of both institutions approve.</p><div class="list">${inc}</div></div>` : ''}`;
 };
+/* ---------- records with details missing (v4J): students and staff of this institution ---------- */
+V.missing = () => {
+  const d = D(); if (!d) return noData();
+  const st = typeof REG !== 'undefined' ? REG.students().map(x => ({ x, m: STU.missing(x) })).filter(o => o.m.length).sort((a, b) => CLASSES.indexOf(a.x.class) - CLASSES.indexOf(b.x.class) || String(a.x.adm_no).localeCompare(b.x.adm_no, undefined, { numeric: true })) : [];
+  const em = d.employees.filter(e => (e.missing || []).length && !e.attached_here);
+  const all = typeof REG !== 'undefined' ? REG.students().length : 0;
+  return `<div class="card"><h2>Details missing</h2>
+    <p class="muted">A record is complete when every key detail is filled in, or the reason it is not available is chosen (for example "B-Form: Applied"). Students' records: complete by <b>31-01-2027</b>. Staff records: officers verify a record only when it is complete; earlier postings and promotions come from the service book and the employee's copies of orders.</p></div>
+    <div class="card"><div class="db-sh rhead"><h3>Staff (${em.length} of ${d.employees.length})</h3></div>
+    ${em.length ? `<div class="list">${em.map(e => `<div class="it tap" onclick="go('emp',{cnic:'${esc(e.cnic)}'})"><div class="grow"><b>${esc(e.name)}</b> <span class="muted">· ${esc(e.designation)}</span><div class="sub">${e.missing.map(esc).join(' · ')}</div></div><span class="badge w">${e.missing.length}</span></div>`).join('')}</div>` : '<p class="muted">All staff records are complete.</p>'}</div>
+    <div class="card"><div class="db-sh rhead"><h3>Students (${st.length} of ${all})</h3></div>
+    ${st.length ? `<div class="list">${st.slice(0, 300).map(o => `<div class="it tap" onclick="go('student',{adm_no:'${esc(o.x.adm_no)}'})"><div class="grow"><b>${esc(o.x.name)}</b> <span class="muted">${rel(o.x.gender)} ${esc(o.x.father_name)} · Class ${esc(o.x.class)}${o.x.section ? '-' + esc(o.x.section) : ''} · Adm. ${esc(o.x.adm_no)}</span><div class="sub">${o.m.map(esc).join(' · ')}</div></div></div>`).join('')}</div>${st.length > 300 ? `<p class="muted">First 300 shown; complete these and the rest will appear.</p>` : ''}` : all ? '<p class="muted">All student records are complete.</p>' : '<p class="muted">No students in the register on this phone yet.</p>'}</div>`;
+};
+BIND.missing = () => { if (typeof REG !== 'undefined' && !BIND.missing._done) { BIND.missing._done = 1; REG.refresh(false).then(() => { if (S.view === 'missing') render(); setTimeout(() => { BIND.missing._done = 0; }, 3000); }); } };
+
 window.tresp = (id, decision) => {
   const d = D(), t = (d.transfersOut || []).find(x => x.id === id);
   let p = { id, decision };
@@ -521,9 +537,12 @@ V.emp = arg => {
   const posts = d.posts.slice().sort((a, b) => b.bps - a.bps).map(p => [p.post_id, `${p.designation} (BPS-${p.bps})`]);
   return `<div class="card" id="ef"><h2>${isNew ? 'First-time entry' : esc(e.name)}</h2>
   ${isNew ? '<p class="muted">Made once in an employee’s career. After this, on transfer the record moves with the employee; nothing is typed again.</p>' : ''}
+  ${!isNew && (e.missing || []).length ? `<div class="msg w"><b>Still missing (${e.missing.length}):</b><ul class="miss">${e.missing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${arg.review ? 'This record cannot be approved until it is complete. Return it with remarks, or complete it here and save.' : 'The record will be verified by the officer once these are filled. Copies of service orders (posting, promotion, transfer) are kept in the service book, held by the AEO, the DDEO or the institution, or by the employee for gazetted staff.'}</div>` : ''}
+  ${!isNew ? `<button class="btn alt" type="button" id="esst">Service statement (PDF)</button>` : ''}
   <h3>Identity</h3>
   <label>CNIC *</label><input name="cnic" value="${esc(e.cnic)}" ${isNew ? '' : 'readonly'} inputmode="numeric" placeholder="12345-1234567-1">
-  <div class="row"><div><label>Personnel No.</label><input name="personnel_no" value="${esc(e.personnel_no)}"></div>
+  <div class="row"><div><label>Personnel No. *</label><input name="personnel_no" id="pno" value="${esc(e.personnel_no === 'Not allotted' ? '' : e.personnel_no)}" ${e.personnel_no === 'Not allotted' ? 'disabled' : ''}>
+    <label class="chk"><input type="checkbox" id="pnona" ${e.personnel_no === 'Not allotted' ? 'checked' : ''}> Not allotted yet</label></div>
   <div><label>Mobile *</label><input name="mobile" value="${esc(e.mobile)}" inputmode="tel" placeholder="03XX-XXXXXXX"></div></div>
   <label>Full name (as in service record) *</label><input name="name" value="${esc(e.name)}">
   <label>Father's / husband's name *</label><input name="father_name" value="${esc(e.father_name)}">
@@ -573,6 +592,42 @@ const EMPFIX = {
     if (!confirm('Move ' + name + ' to ' + t.name + '? That institution will choose the post, and the record will be verified again.')) return;
     queue('correctStation', { cnic, mode: 'move', to_emis: to }, 'Moved ' + name + ' to ' + t.name); this.done(cnic, 'Moved to ' + t.name); }
 };
+/* service statement of an employee (v4J): particulars, first appointment, promotions, postings, verification; A4 portrait */
+const EMPPDF = {
+  async statement(f) {
+    try {
+      const e = f.employee, doc = await PDFK.doc(false), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), dm = x => x ? dmy(x) : '–';
+      let y = 14;
+      doc.setFontSize(8); doc.setTextColor(110); doc.text('Azad Government of the State of Jammu & Kashmir · Elementary & Secondary Education Department · District Muzaffarabad', W / 2, y, { align: 'center' }); doc.setTextColor(0); y += 7;
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.text('SERVICE STATEMENT', W / 2, y, { align: 'center' }); doc.setFont('helvetica', 'normal'); y += 5;
+      doc.setFontSize(9); doc.text(PDFK.t(`As recorded in the School Data system · ${f.station_name || ''}`), W / 2, y, { align: 'center' }); y += 6;
+      const miss = f.missing || [], ver = e.verified === 'Verified';
+      if (miss.length || !ver) { doc.setFillColor(253, 236, 234); doc.rect(14, y - 4, W - 28, 7, 'F'); doc.setTextColor(160, 40, 30); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+        doc.text(miss.length ? `INCOMPLETE RECORD: ${miss.length} detail${miss.length > 1 ? 's' : ''} missing (listed at the end) · not for official use until verified` : 'NOT YET VERIFIED by the supervising officer', W / 2, y, { align: 'center' }); doc.setTextColor(0); doc.setFont('helvetica', 'normal'); y += 7; }
+      const kv = rows => { y = PDFK.table(doc, { x: 14, y, cols: [{ h: '', w: 45 }, { h: '', w: (W - 28) / 2 - 45 }, { h: '', w: 45 }, { h: '', w: (W - 28) / 2 - 45 }], rows, fs: 8.8, pad: 1.3, nohead: 1, color: (r, i, j) => j % 2 === 0 ? [110, 110, 110] : null, shade: (r, i) => i % 2 ? null : [246, 248, 247] }) + 4; };
+      const h = t => { doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text(t, 14, y); doc.setFont('helvetica', 'normal'); y += 2; };
+      h('Particulars');
+      kv([['Name', e.name, 'CNIC', e.cnic], ["Father's / husband's name", e.father_name, 'Personnel No.', e.personnel_no || '–'], ['Date of birth', dm(e.dob), 'Domicile', e.domicile || '–'],
+        ['Academic qualification', e.qualification || '–', 'Professional qualification', e.prof_qualification || '–'], ['Own job title', (e.own_designation || e.designation) + (e.own_bps ? ' (BPS-' + e.own_bps + ')' : ''), 'Employment status', e.service_status || '–']]);
+      h('First appointment');
+      kv([['Date', dm(e.first_appt_date), 'Designation', e.first_designation + (e.first_bps ? ' (BPS-' + e.first_bps + ')' : '')], ['Mode of appointment', e.appt_mode || '–', '', '']]);
+      h('Promotions');
+      const pr = (f.promotions || []).map(x => [dm(x.date), x.from_designation || '', (x.to_designation || '') + (x.to_bps ? ' (BPS-' + x.to_bps + ')' : ''), x.order_no || '–']);
+      y = PDFK.table(doc, { x: 14, y, cols: [{ h: 'Date', w: 24 }, { h: 'From', w: 50 }, { h: 'Promoted to', w: 60 }, { h: 'Order No. and date', w: W - 28 - 134 }], rows: pr.length ? pr : [['–', 'None recorded', '', '']], fs: 8.6, pad: 1.3 }) + 4;
+      h('Postings (oldest first)');
+      const po = (f.postings || []).map(x => [x.station_name || x.station, x.designation || '', dm(x.from_date), x.to_date ? dm(x.to_date) : 'to date', x.order_no || '–']);
+      y = PDFK.table(doc, { x: 14, y, cols: [{ h: 'Station', w: 58 }, { h: 'Designation', w: 42 }, { h: 'From', w: 22 }, { h: 'To', w: 22 }, { h: 'Order No. and date', w: W - 28 - 144 }], rows: po.length ? po : [['None recorded', '', '', '', '']], fs: 8.6, pad: 1.3 }) + 4;
+      h('Present posting');
+      kv([['Institution', f.station_name || e.emis, 'Post occupied', e.designation + ' (BPS-' + e.post_bps + ')'], ['Joined on', dm(e.joined_on), 'Basis', e.placement || 'Own post']]);
+      doc.setFontSize(9); doc.text(PDFK.t(ver ? `Verified by ${e.verified_by || ''} on ${e.verified_on ? dmy(String(e.verified_on).slice(0, 10)) : ''} (supervising officer, against the record entered).` : 'Verification: pending with the supervising officer.') + ' To be checked against the service book and the orders.', 14, y); y += 6;
+      if (miss.length) { doc.setTextColor(160, 40, 30); doc.text(doc.splitTextToSize(PDFK.t('Missing: ' + miss.join('; ')), W - 28), 14, y); doc.setTextColor(0); y += 5 * Math.ceil(miss.join('; ').length / 110) + 3; }
+      const sy = Math.max(y + 18, H - 32); doc.setDrawColor(90);
+      [['Employee', 14], ['Head of institution / office', 80], ['Verifying officer', 146]].forEach(([l, x]) => { doc.line(x, sy, x + 50, sy); doc.setFontSize(8.5); doc.text(l, x + 25, sy + 4, { align: 'center' }); });
+      PDFK.footer(doc, `Service statement · ${e.cnic} · School Data app, DEO (Male) Muzaffarabad · printed ${dmy(today())}`);
+      await PDFK.save(doc, 'Service statement ' + e.name);
+    } catch (err) { toast(err.message || String(err)); }
+  }
+};
 function histEditor(promos, posts) {
   const pr = (x = {}) => `<div class="hist" data-h="p"><div class="row"><div><label>Date of promotion</label><input type="date" data-f="date" value="${esc(x.date)}"></div>
     <div><label>New BPS</label><select data-f="to_bps">${opts(BPS, x.to_bps, '—')}</select></div></div>
@@ -601,10 +656,13 @@ BIND.emp = async arg => {
   const isNew = arg.mode === 'new';
   let histLoaded = isNew;
   bindPlacement($('#ef'));
+  if ($('#pnona')) $('#pnona').onchange = e => { $('#pno').disabled = e.target.checked; if (e.target.checked) $('#pno').value = ''; };
+  let full = null;
+  if ($('#esst')) $('#esst').onclick = () => full ? EMPPDF.statement(full) : toast(navigator.onLine ? 'Loading the service history; try again in a moment' : 'The service statement needs internet once, to read the full service history');
   if (!isNew && navigator.onLine) {
     try {
       const j = await api('searchEmployee', { q: arg.cnic });
-      const f = j.found && j.found[0];
+      const f = j.found && j.found[0]; full = f || null;
       if (f && $('#histbox')) {
         // the posting at this institution is entered in the box under the joining date, not in the history
         const here = f.postings.filter(x => x.station === S.emis && !x.to_date).pop();
@@ -619,6 +677,8 @@ BIND.emp = async arg => {
     f.cnic = f.cnic.replace(/\D/g, '');
     if (f.cnic.length !== 13) return toast('CNIC must have 13 digits');
     f.cnic = f.cnic.slice(0, 5) + '-' + f.cnic.slice(5, 12) + '-' + f.cnic.slice(12);
+    if ($('#pnona') && $('#pnona').checked) f.personnel_no = 'Not allotted';
+    else if (!f.personnel_no) return toast('Write the Personnel No., or tick "Not allotted yet"');
     for (const k of ['name', 'father_name', 'dob', 'first_appt_date', 'first_bps', 'first_designation', 'post_id', 'basic_pay', 'joined_on', 'mobile'])
       if (!f[k]) return toast('Please fill: ' + ($(`[name="${k}"]`).previousElementSibling || {}).textContent);
     if (isNew && d.employees.some(x => x.cnic === f.cnic)) return toast('This CNIC is already on your register');
@@ -1267,6 +1327,7 @@ const RMETA = {
   annualfund: { g: 2, d: 'Annual fund for the whole school year against what is due.', k: [['Due (Rs)', 'sum', 'Annual fund due'], ['Collected (Rs)', 'sum', /Collected before the app|Recorded in the app/], ['Difference (Rs)', 'sum', 'Difference (+ excess / - short)']] },
   results: { g: 3, d: 'Results by school, class and subject, in grade bands.', k: [['Appeared', 'sum', 'Appeared'], ['Passed', 'sum', 'Passed'], ['Pass rate', 'pct', ['Passed', 'Appeared']], ['Institutions', 'distinct', 'EMIS']] },
   results_summary: { g: 3, d: 'Pass rates by exam, class and subject across the area.', k: [['Appeared', 'sum', 'Appeared'], ['Passed', 'sum', 'Passed'], ['Pass rate', 'pct', ['Passed', 'Appeared']]] },
+  missing: { g: 5, d: 'Staff and student records with key details missing, by institution; worst first. Counts only.', k: [['Institutions', 'distinct', 'EMIS'], ['Staff records incomplete', 'sum', 'Staff records incomplete'], ['Student records incomplete', 'sum', 'Student records incomplete'], ['B-Form left blank', 'sum', 'B-Form left blank']] },
   marksentry: { g: 5, d: 'Term-1 and Term-2 marks entered against subjects due, by institution; lowest first.', k: [['Institutions', 'distinct', 'EMIS'], ['Subjects due', 'sum', 'Subjects due'], ['Term-1 entered', 'pct', ['Term-1 entered', 'Subjects due']], ['Term-2 entered', 'pct', ['Term-2 entered', 'Subjects due']]] },
   teacher_results: { g: 3, d: 'Latest results linked to the teacher who taught the subject. Choose a Halqa and level first.', k: [['Teachers', 'distinct', 'Teacher'], ['Appeared', 'sum', 'Appeared'], ['Pass rate', 'pct', ['Passed', 'Appeared']]] },
   infrastructure: { g: 4, d: 'Buildings, rooms, water, electricity, toilets, furniture and location.', k: [['Profiles entered', 'countif', 'Profile status', v => v && v !== 'Not entered'], ['Dangerous buildings', 'countif', 'Condition', v => /^Dangerous/.test(v)], ['No electricity', 'countif', 'Electricity', v => v === 'No'], ['No drinking water', 'countif', 'Drinking water', v => v === 'No']] },

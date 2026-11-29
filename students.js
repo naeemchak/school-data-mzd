@@ -12,9 +12,10 @@ const PREV_TYPES = ['Fresh admission (never schooled)', 'From another school', '
 const RELIGIONS = ['Islam', 'Christianity', 'Hinduism', 'Other'];
 const TONGUES = ['Hindko', 'Kashmiri', 'Pahari', 'Gojri', 'Punjabi', 'Pashto', 'Urdu', 'Other'];
 const DISABILITIES = ['None', 'Visual', 'Hearing', 'Speech', 'Physical', 'Intellectual', 'Multiple', 'Other'];
+const BFORM_STATUS = ['Not issued yet', 'Applied', 'Not known'], FCNIC_STATUS = ['Father deceased', 'Not available', 'Not known'];
 const DOCS = ['B-Form copy', "Father's CNIC copy", 'School leaving certificate', 'Previous result card', 'Photographs'];
 const IMPORT_COLS = [['adm_no', 'Admission No.*'], ['adm_date', 'Date of admission* (YYYY-MM-DD)'], ['name', 'Student name*'], ['name_ur', 'Name in Urdu'], ['father_name', "Father's name*"], ['father_name_ur', "Father's name in Urdu"],
-  ['gender', 'Gender* (Male/Female)'], ['dob', 'Date of birth* (YYYY-MM-DD)'], ['class', 'Class* (ECE, I … XII or 1 … 12)'], ['section', 'Section'], ['roll_no', 'Roll No.'], ['bform', 'B-Form No.'], ['father_cnic', "Father's CNIC"], ['mobile', 'Mobile'],
+  ['gender', 'Gender* (Male/Female)'], ['dob', 'Date of birth* (YYYY-MM-DD)'], ['class', 'Class* (ECE, I … XII or 1 … 12)'], ['section', 'Section'], ['roll_no', 'Roll No.'], ['bform', 'B-Form No.'], ['bform_status', 'If no B-Form: Not issued yet / Applied / Not known'], ['father_cnic', "Father's CNIC"], ['father_cnic_status', 'If no CNIC: Father deceased / Not available / Not known'], ['mobile', 'Mobile'],
   ['religion', 'Religion'], ['address', 'Address'], ['uc', 'Union council'], ['orphan', 'Orphan (Yes/No)'], ['disability', 'Disability'], ['prev_school', 'Previous school (if any)'], ['refugee', '1989 refugee (Yes/No)'], ['refugee_card', 'Refugee card No.']];
 
 /* ---------- local register cache (per institution, inside D()) ---------- */
@@ -70,7 +71,7 @@ BIND.students = () => {
     $('#scls').innerHTML = `<button class="${cls === '' ? 'on' : ''}" data-c="">All ${all.length}</button>` + classes.map(c => `<button class="${cls === c ? 'on' : ''}" data-c="${c}">${c} <small>${all.filter(s => s.class === c).length}</small></button>`).join('');
     $('#scls').querySelectorAll('button').forEach(b => b.onclick = () => { cls = b.dataset.c; LS.set('s_cls_' + S.emis, cls); draw(); });
     const list = all.filter(s => (!cls || q || s.class === cls) && (!q || (s.name + ' ' + s.father_name + ' ' + s.adm_no + ' ' + (s.roll_no || '')).toLowerCase().includes(q)));
-    if ($('#scount')) $('#scount').textContent = `${all.length} enrolled · ${all.filter(s => s.gender !== 'Female').length} boys · ${all.filter(s => s.gender === 'Female').length} girls · ${all.filter(s => s.bform).length} with B-Form`;
+    if ($('#scount')) $('#scount').innerHTML = `${all.length} enrolled · ${all.filter(s => s.gender !== 'Female').length} boys · ${all.filter(s => s.gender === 'Female').length} girls · ${all.filter(s => s.bform).length} with B-Form · <a href="#" onclick="go('missing');return false">${all.filter(s => STU.missing(s).length).length} with details missing</a>`;
     $('#sl').innerHTML = list.slice(0, 400).map(s => `<div class="it tap" onclick="go('student',{mode:'edit',adm_no:'${esc(s.adm_no)}'})"><div class="grow"><b>${esc(s.name)}</b> <span class="muted">${rel(s.gender)} ${esc(s.father_name)}</span>
       <div class="sub">Adm. ${esc(s.adm_no)} · Class ${esc(s.class)}${s.section ? '-' + esc(s.section) : ''}${s.roll_no ? ' · Roll ' + esc(s.roll_no) : ''}${s.name_ur ? ' · <span class="ur2">' + esc(s.name_ur) + '</span>' : ''}</div></div>
       ${s._pending ? '<span class="badge w">Sending</span>' : ''}<span class="chev">›</span></div>`).join('') || (all.length ? '<p class="muted">No match.</p>' : '');
@@ -92,6 +93,7 @@ V.student = arg => {
   const sel = (n, l, o, blank) => `<label>${l}</label><select name="${n}">${opts(o, s[n] || '', blank)}</select>`;
   return `<form id="sf" class="card" autocomplete="off">
     <h2>${isNew ? (arg.prefill ? 'Admit transferred student' : 'New admission') : esc(s.name)}</h2>
+    ${!isNew && !left && STU.missing(s).length ? `<div class="msg w"><b>Details still missing:</b> ${STU.missing(s).map(esc).join(' · ')}</div>` : ''}
     ${left ? `<div class="msg w">Left on ${esc(dmy(s.left_date))} — ${esc(s.left_reason)}${s.left_detail ? ' (' + esc(s.left_detail) + ')' : ''}${s.slc_no ? ' · SLC No. ' + esc(s.slc_no) : ''}. Record is read-only.</div>` : ''}
     <fieldset ${left ? 'disabled' : ''}>
     <h3>Admission</h3>
@@ -106,12 +108,14 @@ V.student = arg => {
     ${f('father_name', "Father's name (English) *", 'style="text-transform:uppercase"')}
     <label>والد کا نام (اردو)</label><input name="father_name_ur" class="ur2" dir="rtl" lang="ur" value="${esc(s.father_name_ur || '')}">
     ${f('dob', 'Date of birth *', 'type="date"')}
-    <div class="row"><div>${f('bform', 'B-Form / CRC No.', 'inputmode="numeric" placeholder="xxxxx-xxxxxxx-x"')}</div><div>${sel('religion', 'Religion', RELIGIONS)}</div></div>
+    <div class="row"><div>${f('bform', 'B-Form / CRC No. *', 'inputmode="numeric" placeholder="xxxxx-xxxxxxx-x"')}</div><div>${sel('bform_status', 'If there is no B-Form', BFORM_STATUS, '— has a B-Form —')}</div></div>
+    ${sel('religion', 'Religion', RELIGIONS)}
     <div class="row"><div>${sel('mother_tongue', 'Mother tongue', TONGUES, '—')}</div><div>${f('nationality', 'Nationality')}</div></div>
     <div class="row"><div>${sel('orphan', 'Orphan', ['No', 'Yes'])}</div><div>${sel('disability', 'Disability', DISABILITIES)}</div></div>
     <div class="row"><div><label>1989 refugee (fee exempt)</label><select name="refugee">${opts([['', 'No'], ['Yes', 'Yes']], s.refugee || '')}</select></div><div id="refw" ${s.refugee === 'Yes' ? '' : 'hidden'}>${f('refugee_card', 'Refugee card No. *')}</div></div>
     <h3>Family and contact</h3>
-    <div class="row"><div>${f('father_cnic', "Father's / guardian's CNIC", 'inputmode="numeric" placeholder="xxxxx-xxxxxxx-x"')}</div><div>${f('mobile', 'Mobile (WhatsApp)', 'inputmode="tel"')}</div></div>
+    <div class="row"><div>${f('father_cnic', "Father's / guardian's CNIC *", 'inputmode="numeric" placeholder="xxxxx-xxxxxxx-x"')}</div><div>${sel('father_cnic_status', 'If there is no CNIC', FCNIC_STATUS, '— has a CNIC —')}</div></div>
+    ${f('mobile', 'Mobile (WhatsApp) *', 'inputmode="tel"')}
     <div class="row"><div>${f('guardian_name', 'Guardian (if not father)')}</div><div>${f('guardian_relation', 'Relation')}</div></div>
     <div class="row"><div>${f('occupation', "Father's / guardian's occupation")}</div><div>${f('mother_name', "Mother's name (optional)")}</div></div>
     ${f('address', 'Address (village / mohalla)')}
@@ -150,6 +154,10 @@ BIND.student = arg => {
     if (s.bform && !/^\d{5}-\d{7}-\d$/.test(s.bform)) return toast('B-Form No. should have 13 digits');
     if (s.father_cnic && !/^\d{5}-\d{7}-\d$/.test(s.father_cnic)) return toast('CNIC should have 13 digits');
     if (s.mobile && !/^0\d{10}$/.test(s.mobile)) return toast('Mobile should be 11 digits starting with 0');
+    // no silent blanks (v4J): a number, or the reason there is none
+    if (s.bform) s.bform_status = ''; else if (!s.bform_status) return toast('Write the B-Form No., or choose why there is none');
+    if (s.father_cnic) s.father_cnic_status = ''; else if (!s.father_cnic_status) return toast("Write the father's CNIC, or choose why there is none");
+    if (!s.mobile && !form.dataset.nomob) { form.dataset.nomob = '1'; return toast('No mobile number: parents cannot be reached. Press again to save without it.'); }
     if (s.refugee === 'Yes' && !s.refugee_card) return toast('1989 refugee: write the refugee card number');
     if (s.refugee !== 'Yes') s.refugee_card = '';
     const isNew = arg.mode === 'new';
@@ -251,7 +259,9 @@ BIND.simport = () => {
       if (/^\?/.test(r.class || '')) m.push('class not understood: ' + r.class.slice(1) + ' (write I–XII or 1–12, or ECE)');
       [['adm_date', 'date of admission'], ['dob', 'date of birth']].forEach(([c, l]) => { if (/^\?/.test(r[c] || '')) m.push(l + ' not understood: ' + r[c].slice(1) + ' (write as 2018-03-05)'); });
       if (r.mobile && !/^0\d{10}$/.test(r.mobile)) m.push('mobile should be 11 digits, e.g. 03001234567'); return m.length ? { row: k + 2, adm_no: r.adm_no, name: r.name, error: m.join(', ') } : null; }).filter(Boolean);
+    const gaps = rows.filter(r => STU.missing(r).length).length;
     $('#sprev').innerHTML = `<p><b>${rows.length}</b> rows read${probs.length ? `, <b>${probs.length}</b> with problems` : ''}.</p>
+      ${gaps ? `<p class="warn">${gaps} row${gaps > 1 ? 's have' : ' has'} details missing (B-Form or father's CNIC without a reason, or no mobile). They will be saved, and listed under "details missing" to complete later.</p>` : ''}
       ${probs.length ? `<div class="scroll"><table><tr><th>Row</th><th>Adm.</th><th>Name</th><th>Problem</th></tr>${probs.slice(0, 30).map(p => `<tr><td>${p.row}</td><td>${esc(p.adm_no)}</td><td>${esc(p.name)}</td><td>${esc(p.error)}</td></tr>`).join('')}</table></div>` : ''}
       <button class="btn" id="sgo" ${navigator.onLine ? '' : 'disabled'}>Save ${rows.length - probs.length} students</button>${navigator.onLine ? '' : '<p class="muted">Uploading needs internet.</p>'}<p class="muted" id="smsg"></p>`;
     const bad = new Set(probs.map(p => p.row)); const good = rows.filter((r, k) => !bad.has(k + 2)).map((r, k) => Object.assign({ _row: k + 2 }, r));
@@ -307,6 +317,12 @@ const STU = {
     }
     return '';
   },
+  /** key details missing from a record (as Students.gs studentMissing_) */
+  missing(r) { const m = [];
+    if (!r.bform && !r.bform_status) m.push('B-Form No. (or why none)');
+    if (!r.father_cnic && !r.father_cnic_status) m.push("Father's CNIC (or why none)");
+    if (!r.mobile) m.push('Mobile'); if (!r.dob) m.push('Date of birth'); if (!r.adm_date) m.push('Date of admission');
+    return m; },
   cell(v, k) {
     if (k === 'dob' || k === 'adm_date') { const d = STU.date(v); return d || (v == null ? '' : '?' + String(v).trim()); }   // '?' marks a date not understood, shown in the preview
     v = String(v == null ? '' : v).trim();
@@ -349,11 +365,11 @@ V.sprint = arg => {
     <div class="sec"><span>1. Student</span><span class="ur">طالب علم کے کوائف</span></div>
     <div class="row c2"><div class="f"><span>Name (English)</span><b>${v('name')}</b></div><div class="f"><span class="ur">نام (اردو)</span><b class="ur">${v('name_ur')}</b></div></div>
     <div class="row c2"><div class="f"><span>Father's name (English)</span><b>${v('father_name')}</b></div><div class="f"><span class="ur">والد کا نام (اردو)</span><b class="ur">${v('father_name_ur')}</b></div></div>
-    <div class="row c3"><div class="f"><span>Date of birth</span><b>${v('dob')}</b></div><div class="f"><span>B-Form / CRC No.</span><b>${v('bform')}</b></div><div class="f"><span>Gender</span><b>${v('gender')}</b></div></div>
+    <div class="row c3"><div class="f"><span>Date of birth</span><b>${v('dob')}</b></div><div class="f"><span>B-Form / CRC No.</span><b>${s.bform ? v('bform') : esc(s.bform_status || '')}</b></div><div class="f"><span>Gender</span><b>${v('gender')}</b></div></div>
     <div class="row c3"><div class="f"><span>Religion</span><b>${v('religion')}</b></div><div class="f"><span>Mother tongue</span><b>${v('mother_tongue')}</b></div><div class="f"><span>Nationality</span><b>${v('nationality')}</b></div></div>
     <div class="row c2"><div class="tick"><span>Orphan:</span>${tick(s.orphan === 'Yes', 'Yes')}${tick(s.orphan === 'No', 'No')}</div><div class="tick"><span>Disability:</span>${tick(s.disability === 'None', 'None')}${tick(s.disability && s.disability !== 'None', 'Yes: ' + (s.disability && s.disability !== 'None' ? v('disability') : '__________'))}</div></div>
     <div class="sec"><span>2. Family and contact</span><span class="ur">خاندان اور رابطہ</span></div>
-    <div class="row c2"><div class="f"><span>Father's / guardian's CNIC</span><b>${v('father_cnic')}</b></div><div class="f"><span>Guardian and relation (if not father)</span><b>${v('guardian_name')}${s.guardian_relation ? ' (' + v('guardian_relation') + ')' : ''}</b></div></div>
+    <div class="row c2"><div class="f"><span>Father's / guardian's CNIC</span><b>${s.father_cnic ? v('father_cnic') : esc(s.father_cnic_status || '')}</b></div><div class="f"><span>Guardian and relation (if not father)</span><b>${v('guardian_name')}${s.guardian_relation ? ' (' + v('guardian_relation') + ')' : ''}</b></div></div>
     <div class="row c2"><div class="f"><span>Occupation</span><b>${v('occupation')}</b></div><div class="f"><span>Mobile No. (WhatsApp)</span><b>${v('mobile')}</b></div></div>
     <div class="row"><div class="f"><span>Home address (village / mohalla, union council)</span><b>${v('address')}${s.uc ? ', UC ' + v('uc') : ''}</b></div></div>
     <div class="row c2"><div class="f"><span>Distance from school (km)</span><b>${v('distance_km')}</b></div><div class="f"><span>Mother's name (optional)</span><b>${v('mother_name')}</b></div></div>

@@ -64,6 +64,7 @@ const PDFK = {
     let y = o.y, x0 = o.x;
     const cell = (txt, w) => d.splitTextToSize(PDFK.t(txt), w - 2 * pad);
     const head = () => {
+      if (o.nohead) { d.setFont('helvetica', 'normal'); d.setFontSize(fs); return; }   // key-value tables: no heading row
       d.setFont('helvetica', 'bold'); d.setFontSize(o.hfs || fs - 0.5);
       const ls = o.cols.map(c => cell(c.h, c.w)), hh = Math.max(...ls.map(l => l.length)) * lh + 2 * pad;
       d.setFillColor(232, 240, 235); d.rect(x0, y, o.cols.reduce((s, c) => s + c.w, 0), hh, 'F');
