@@ -14,7 +14,7 @@ const TONGUES = ['Hindko', 'Kashmiri', 'Pahari', 'Gojri', 'Punjabi', 'Pashto', '
 const DISABILITIES = ['None', 'Visual', 'Hearing', 'Speech', 'Physical', 'Intellectual', 'Multiple', 'Other'];
 const DOCS = ['B-Form copy', "Father's CNIC copy", 'School leaving certificate', 'Previous result card', 'Photographs'];
 const IMPORT_COLS = [['adm_no', 'Admission No.*'], ['adm_date', 'Date of admission* (YYYY-MM-DD)'], ['name', 'Student name*'], ['name_ur', 'Name in Urdu'], ['father_name', "Father's name*"], ['father_name_ur', "Father's name in Urdu"],
-  ['gender', 'Gender* (Male/Female)'], ['dob', 'Date of birth* (YYYY-MM-DD)'], ['class', 'Class* (ECE, I … XII)'], ['section', 'Section'], ['roll_no', 'Roll No.'], ['bform', 'B-Form No.'], ['father_cnic', "Father's CNIC"], ['mobile', 'Mobile'],
+  ['gender', 'Gender* (Male/Female)'], ['dob', 'Date of birth* (YYYY-MM-DD)'], ['class', 'Class* (ECE, I … XII or 1 … 12)'], ['section', 'Section'], ['roll_no', 'Roll No.'], ['bform', 'B-Form No.'], ['father_cnic', "Father's CNIC"], ['mobile', 'Mobile'],
   ['religion', 'Religion'], ['address', 'Address'], ['uc', 'Union council'], ['orphan', 'Orphan (Yes/No)'], ['disability', 'Disability'], ['prev_school', 'Previous school (if any)'], ['refugee', '1989 refugee (Yes/No)'], ['refugee_card', 'Refugee card No.']];
 
 /* ---------- local register cache (per institution, inside D()) ---------- */
@@ -248,6 +248,7 @@ BIND.simport = () => {
     try { rows = /\.xlsx?$/i.test(file.name) ? await STU.readXlsx(file) : STU.parseCsv(await file.text()); } catch (e) { return toast('Could not read the file: ' + e.message); }
     const have = {}; REG.students().forEach(s => { have[s.adm_no] = 1; });
     const probs = rows.map((r, k) => { const m = []; ['adm_no', 'adm_date', 'name', 'father_name', 'gender', 'dob', 'class'].forEach(c => { if (!r[c]) m.push(c.replace('_', ' ')); }); if (r.adm_no && have[String(r.adm_no).toUpperCase()]) m.push('already in register');
+      if (/^\?/.test(r.class || '')) m.push('class not understood: ' + r.class.slice(1) + ' (write I–XII or 1–12, or ECE)');
       [['adm_date', 'date of admission'], ['dob', 'date of birth']].forEach(([c, l]) => { if (/^\?/.test(r[c] || '')) m.push(l + ' not understood: ' + r[c].slice(1) + ' (write as 2018-03-05)'); });
       if (r.mobile && !/^0\d{10}$/.test(r.mobile)) m.push('mobile should be 11 digits, e.g. 03001234567'); return m.length ? { row: k + 2, adm_no: r.adm_no, name: r.name, error: m.join(', ') } : null; }).filter(Boolean);
     $('#sprev').innerHTML = `<p><b>${rows.length}</b> rows read${probs.length ? `, <b>${probs.length}</b> with problems` : ''}.</p>
@@ -284,7 +285,10 @@ const STU = {
   },
   rowsFrom(lines) {
     const head = (lines[0] || []).map(STU.mapHead); if (!head.includes('adm_no') || !head.includes('name')) throw new Error('the first row must be the headings from the downloaded sheet');
-    return lines.slice(1).filter(r => r.some(v => String(v).trim()) && !/^EXAMPLE/i.test(String(r[head.indexOf('adm_no')] || ''))).map(r => { const o = {}; head.forEach((k, j) => { if (k) o[k] = STU.cell(r[j], k); }); return o; });
+    return lines.slice(1).filter(r => r.some(v => String(v).trim()) && !/^EXAMPLE/i.test(String(r[head.indexOf('adm_no')] || ''))).map(r => { const o = {}; head.forEach((k, j) => { if (k && k !== 'class') o[k] = STU.cell(r[j], k); });
+      const ci = head.indexOf('class');
+      if (ci >= 0) { const c = STU.cls(r[ci]); o.class = c.class || (c.raw ? '?' + c.raw : ''); if (c.section && !o.section) o.section = c.section; }   // '?' marks a class not understood, shown in the preview
+      return o; });
   },
   /** a date as written in a sheet → yyyy-mm-dd, or '' if it cannot be understood.
       Accepts 2018-03-05; Excel's day numbers (43164); day-first 05-03-2018, 5/3/2018, 05.03.18; a month-first date is recognised only when the day is above 12 (3/15/2018) */
@@ -309,7 +313,23 @@ const STU = {
     if (k === 'mobile' && v) { let m = v.replace(/\D/g, ''); if (/^92\d{10}$/.test(m)) m = '0' + m.slice(2); else if (/^3\d{9}$/.test(m)) m = '0' + m; v = m; }   // Excel drops the leading 0
     if ((k === 'bform' || k === 'father_cnic') && /^\d{13}(\.0+)?$/.test(v)) v = v.replace(/\.0+$/, '');
     if (k === 'adm_no' || k === 'roll_no') v = v.replace(/\.0+$/, '');
-    if (k === 'class') v = v.toUpperCase().replace(/^CLASS\s*/, '').replace(/^0+(\d)/, '$1'); if (k === 'class' && /^\d+$/.test(v)) v = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][Number(v)] || v; if (k === 'class' && /^(ECE|KG|PREP|NURSERY|KACHI|PRE)/i.test(v)) v = 'ECE'; return v; },
+    if (k === 'class') return STU.cls(v).class;
+    return v; },
+  /** class as written in a sheet → {class, section}: 9, 09, 9th, 9.0, Grade 9, Class-9, ۹, Ninth, IX, IXth, 9-A, 9A, V-B, KG … ('' class if not understood, keeps the text in .raw) */
+  cls(v) {
+    const raw = String(v == null ? '' : v).trim(); let t = raw.replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).toUpperCase();
+    const R = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+    const W = { ONE: 1, FIRST: 1, TWO: 2, SECOND: 2, THREE: 3, THIRD: 3, FOUR: 4, FOURTH: 4, FIVE: 5, FIFTH: 5, SIX: 6, SIXTH: 6, SEVEN: 7, SEVENTH: 7, EIGHT: 8, EIGHTH: 8, NINE: 9, NINTH: 9, TEN: 10, TENTH: 10, ELEVEN: 11, ELEVENTH: 11, TWELVE: 12, TWELFTH: 12 };
+    if (/^(ECE|KG|K\.G|PREP|NURSERY|KACHI|KATCHI|PRE)/.test(t)) return { class: 'ECE', section: '', raw };
+    t = t.replace(/^(CLASS|GRADE|STD|STANDARD|JAMAAT|JAMAT)\b[\s.\-:]*/, '').trim();
+    let m = /^0*(\d{1,2})(?:\.0+)?\s*(?:ST|ND|RD|TH)?(?:\s*[\-\/\s]\s*|\s*)([A-Z])?$/.exec(t);
+    if (m && R[Number(m[1])]) return { class: R[Number(m[1])], section: m[2] || '', raw };
+    m = /^([IVX]{1,4})(?:TH|ST|ND|RD)?(?:\s*[\-\/\s]\s*([A-Z]))?$/.exec(t);
+    if (m && R.indexOf(m[1]) > 0) return { class: m[1], section: m[2] || '', raw };
+    m = /^([A-Z]+)(?:\s*[\-\/\s]\s*([A-Z]))?$/.exec(t);
+    if (m && W[m[1]]) return { class: R[W[m[1]]], section: m[2] || '', raw };
+    return { class: '', section: '', raw };
+  },
   async readXlsx(file) {
     if (!window.XLSX) { await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = res; s.onerror = () => rej(new Error('could not load the Excel reader; save the file as CSV UTF-8 instead')); document.head.appendChild(s); }); }
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });            // dates arrive as Excel day numbers and are converted in STU.date (no time-zone shift)

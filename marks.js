@@ -177,11 +177,19 @@ BIND.marks = () => {
   const selectors = () => {
     const cl = $('#mc').value, secs = [...new Set(REG.students().filter(s => s.class === cl).map(s => s.section || ''))].sort(), sc = SCHEME.forClass(cl), c0 = MK.ctx();
     $('#msw').innerHTML = secs.length > 1 ? `<label>Section</label><select id="ms">${opts(secs.map(s => [s, s || '(none)']), secs.includes(c0.section) ? c0.section : secs[0])}</select>` : `<input type="hidden" id="ms" value="${esc(secs[0] || '')}">`;
-    $('#mgw').innerHTML = sc && sc.groups.length > 1 ? `<label>Group</label><select id="mg">${opts(sc.groups, sc.groups.includes(c0.group) ? c0.group : sc.groups[0])}</select>` : '';
+    // IX–XII: the group is never assumed; it comes from the last choice, the timetable or the students' register, else the user chooses
+    const gOf = sec => { if (!sc || sc.groups.length < 2) return '';
+      if (sc.groups.includes(c0.group) && c0.class === cl) return c0.group;
+      try { const t = typeof TT !== 'undefined' ? TT.get().sections.find(x => x.class === cl && (x.section || '') === (sec || '')) : null; if (t && sc.groups.includes(t.group)) return t.group; } catch (e) { }
+      const n = {}; REG.students().filter(s => s.class === cl && (s.section || '') === (sec || '') && sc.groups.includes(s.group)).forEach(s => { n[s.group] = (n[s.group] || 0) + 1; });
+      return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || ''; };
+    $('#mgw').innerHTML = sc && sc.groups.length > 1 ? `<label>Group *</label><select id="mg">${opts(sc.groups, gOf($('#ms') ? $('#ms').value : ''), '— choose the group —')}</select>` : '';
     ['ms', 'mg'].forEach(id => { const el = $('#' + id); if (el) el.onchange = draw; });
   };
   const draw = async () => {
-    const c = cur(); $('#mlist').innerHTML = '<p class="muted">Loading…</p>';
+    const c = cur();
+    if ($('#mg') && !c.group) { $('#mlist').innerHTML = `<p class="warn">Choose the group of Class ${esc(c.class)} (${esc(SCHEME.forClass(c.class).groups.join(', '))}); the subjects follow the Scheme of Studies for that group.</p>`; return; }
+    $('#mlist').innerHTML = '<p class="muted">Loading…</p>';
     const d = await MK.load(c), subs = MK.subjects(c, d), st = MK.students(c, d), el = MK.electives(c);
     const done = x => st.filter(s => MK.val(d, c.exam, s.adm_no, x.s) !== '').length;
     const pl = ex => { const p = MK.progress(c, d, ex), due = MK.due(ex); return `<div class="sub ${p.done < p.total ? 'warn' : ''}"><b>${esc(MK.title({ exam: ex }))}:</b> ${p.done} of ${p.total} subjects complete${due ? ' · last date ' + dmy(due) : ''}</div>`; };

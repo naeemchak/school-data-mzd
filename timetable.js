@@ -42,6 +42,7 @@ const TT = {
   keyLabel(k) { const [c, s] = k.split('|'); return c + (s ? '-' + s : ''); },
   /** the subject rows of a section with planned periods and teachers (assignment if saved, scheme otherwise) */
   rows(sec) {
+    const f = SCHEME.forClass(sec.class); if (f && f.groups.length > 1 && !sec.group) return [];   // IX–XII: subjects only once the section's group is chosen
     const sub = SCHEME.timetableSubjects(sec.class, sec.group, sec.electives);
     const as = TT.get().assignments.filter(a => a.class === sec.class && (a.section || '') === sec.section);
     const out = sub.map(s => { const a = as.find(x => x.subject === s.subject);
@@ -138,13 +139,15 @@ BIND.timetable = arg => {
 
   /* ---- 1. subjects and teachers ---- */
   const drawAssign = secs => {
-    const sec = secs.find(s => s.key === secKey), rows = TT.rows(sec), teachers = TT.teachers();
-    const f = SCHEME.forClass(sec.class), ne = SCHEME.electiveCount(sec.class, sec.group || (f && f.groups[0]));
-    const g = f ? f.get(sec.group || f.groups[0]) : null;
+    const sec = secs.find(s => s.key === secKey), teachers = TT.teachers();
+    const f = SCHEME.forClass(sec.class), needGroup = !!(f && f.groups.length > 1 && !sec.group);   // IX–XII: no silent default; the section must choose its group
+    const rows = TT.rows(sec), ne = SCHEME.electiveCount(sec.class, sec.group || (f && f.groups[0]));
+    const g = f && !needGroup ? f.get(sec.group || f.groups[0]) : null;
     const planned = rows.reduce((a, r) => a + (r.periods || 0), 0), sch = rows.reduce((a, r) => a + r.scheme, 0), comp = TT.compliance(sec, rows);
     const others = secs.filter(s => s.key !== sec.key);
     $('#ttb').innerHTML = `<div class="card">${chips(secs)}${addSecForm()}
-      ${f && f.groups.length > 1 ? `<div class="row"><div><label>Subject group</label><select id="tgrp">${opts(f.groups, sec.group || f.groups[0])}</select></div></div>` : ''}
+      ${f && f.groups.length > 1 ? `<div class="row"><div><label>Subject group *</label><select id="tgrp">${opts(f.groups, sec.group, '— choose the subject group —')}</select></div></div>` : ''}
+      ${needGroup ? `<p class="warn">Choose the subject group of Class ${esc(TT.label(sec))} first (${esc(f.groups.join(', '))}); its subjects follow the Scheme of Studies for that group.</p>` : ''}
       ${ne && g && g.electives.length ? `<label>Elective subject${ne > 1 ? 's' : ''} taught (choose ${ne})</label><div class="chips" id="tel">${g.electives.map(e => `<button type="button" class="${sec.electives.includes(e) ? 'on' : ''}" data-v="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : ''}
       <p class="muted">Scheme of Studies: <b>${sch}</b> periods a week · planned <b>${planned}</b> of ${TT_SLOTS} slots${comp != null ? ` · teachers assigned for <b>${comp}%</b> of the scheme` : ''}${planned > TT_SLOTS ? ' · <span class="db-no">more periods than the week has</span>' : ''}</p></div>
       <div class="card"><div class="ttrows">${rows.map((r, k) => { const gone = r.teacher_id && !teachers.some(t => t.id === r.teacher_id);
