@@ -32,8 +32,9 @@ const REG = {
   /** apply a local change at once so the list is right before the sync */
   put(s) { const r = REG.get() || { students: [], left: [], exists: true }; const i = r.students.findIndex(x => x.adm_no === s.adm_no); if (i >= 0) r.students[i] = Object.assign(r.students[i], s); else r.students.push(s); r.exists = true; REG.set(r); },
   remove(adm_no, upd) { const r = REG.get(); if (!r) return; const i = r.students.findIndex(x => x.adm_no === adm_no); if (i >= 0) { const s = Object.assign(r.students[i], upd, { status: 'Left' }); r.students.splice(i, 1); (r.left = r.left || []).push(s); REG.set(r); } },
-  /** a school may correct the admission number or remove a wrong entry within 30 days of entering it; officers at any time */
-  isNewRec(s) { if (role() !== 'SCHOOL' || s._pending) return true; const d = String(s.created_on || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) && (new Date(today()) - new Date(d)) / 864e5 <= 30; },
+  /** a school may correct the admission number or remove a wrong entry until 31-01-2027 (first registration period), then within 30 days of entering it; officers at any time */
+  FIX_UNTIL: '2027-01-31',
+  isNewRec(s) { if (role() !== 'SCHOOL' || s._pending || today() <= REG.FIX_UNTIL) return true; const d = String(s.created_on || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) && (new Date(today()) - new Date(d)) / 864e5 <= 30; },
   /** counts for the enrolment return, same rule as the server */
   counts(month) {
     const out = {}; const all = REG.students().concat(((REG.get() || {}).left || []));
@@ -97,7 +98,8 @@ V.student = arg => {
     ${left ? `<div class="msg w">Left on ${esc(dmy(s.left_date))} — ${esc(s.left_reason)}${s.left_detail ? ' (' + esc(s.left_detail) + ')' : ''}${s.slc_no ? ' · SLC No. ' + esc(s.slc_no) : ''}. Record is read-only.</div>` : ''}
     <fieldset ${left ? 'disabled' : ''}>
     <h3>Admission</h3>
-    <div class="row"><div>${f('adm_no', 'Admission No. *', isNew ? '' : 'readonly')}<small class="muted">${isNew ? 'Continues the school register' : ''}</small></div><div>${f('adm_date', 'Date of admission *', 'type="date"')}</div></div>
+    <div class="row"><div>${isNew || left ? f('adm_no', 'Admission No. *', isNew ? '' : 'readonly') + `<small class="muted">${isNew ? 'Continues the school register' : ''}</small>`
+      : `<label>Admission No. *</label><div style="display:flex;gap:6px;align-items:center"><input name="adm_no" value="${esc(s.adm_no)}" readonly style="flex:1;min-width:0"><button type="button" class="btn alt sm" id="sfixb" onclick="go('sfix',{adm_no:'${esc(s.adm_no)}'})">Correct</button></div><small class="muted">Wrong number, or entered by mistake? Tap Correct.</small>`}</div><div>${f('adm_date', 'Date of admission *', 'type="date"')}</div></div>
     <div class="row"><div>${sel('class', 'Class *', classes, '— choose —')}</div><div>${f('section', 'Section')}</div><div>${f('roll_no', 'Roll No.')}</div></div>
     ${['High', 'Higher Secondary'].includes(lv) ? f('group', 'Group / electives (IX–XII)') : ''}
     <h3>Student</h3>
@@ -130,7 +132,7 @@ V.student = arg => {
     ${f('notes', 'Notes')}
     </fieldset>
     ${left ? '' : `<div class="decide"><button class="btn" id="ss">${isNew ? 'Admit student' : 'Save changes'}</button>${isNew ? '' : `<button class="btn alt" type="button" onclick="go('sprint',{adm_no:'${esc(s.adm_no)}'})">Print</button><button class="btn warn" type="button" onclick="go('withdraw',{adm_no:'${esc(s.adm_no)}'})">Record leaving</button>`}</div>
-      ${!isNew && REG.isNewRec(s) ? `<p class="muted"><a href="#" onclick="go('sfix',{adm_no:'${esc(s.adm_no)}'});return false">Wrong admission number, or entered by mistake?</a></p>` : ''}`}
+`}
   </form>`;
 };
 BIND.student = arg => {
@@ -175,9 +177,12 @@ BIND.student = arg => {
 /* ---------- correcting a new record ---------- */
 V.sfix = arg => {
   const s = REG.students().find(x => x.adm_no === arg.adm_no); if (!s) return '<div class="card"><p class="muted">Not found.</p></div>';
-  return `<div class="card"><h2>Correct a new record</h2><p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(s.adm_no)} · Class ${esc(s.class)}</p>
-    <p class="muted">Allowed within 30 days of entering the student. After that, ask the supervising officer.</p></div>
-    <form id="fxa" class="card"><h3>Wrong admission number</h3><p class="muted">Write the number as it is in the admission register. It must not be used by another student. Attendance already marked moves to the new number.</p>
+  const head = `<div class="card"><h2>Correct a record</h2><p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(s.adm_no)} · Class ${esc(s.class)}</p>`;
+  if (!REG.isNewRec(s)) return head + `<div class="msg w">This student was entered more than 30 days ago, so the school can no longer change the admission number or remove the entry.
+    Ask the supervising officer (AEO for primary schools, DDEO for middle schools, DEO office for high schools). The officer can correct it from their own login.</div></div>`;
+  const rule = role() !== 'SCHOOL' ? 'Officers can correct any record of their schools.' : today() <= REG.FIX_UNTIL ? 'Schools can correct any record until 31-01-2027. After that, only within 30 days of entering the student.' : 'Allowed within 30 days of entering the student. After that, ask the supervising officer.';
+  return head + `<p class="muted">${rule} Every correction is noted on the record.</p></div>
+    <form id="fxa" class="card"><h3>Wrong admission number</h3><p class="muted">Write the number as it is in the admission register. It must not be used by another student. Attendance, marks and result decisions already entered move to the new number.</p>
       <label>Correct Admission No.</label><input name="nw" value="" inputmode="text" autocomplete="off">
       <div class="decide"><button class="btn">Change number</button></div></form>
     <form id="fxr" class="card"><h3>Entered by mistake</h3><p class="muted">For a wrong child or a duplicate entry. The record is removed from the register and the class; it is <b>not</b> counted as leaving or dropout, and its admission number becomes free. A student who actually left school is recorded with “Record leaving” instead.</p>
@@ -185,6 +190,7 @@ V.sfix = arg => {
       <div class="decide"><button class="btn warn">Remove this entry</button></div></form>`;
 };
 BIND.sfix = arg => {
+  if (!$('#fxa')) return;
   $('#fxa').onsubmit = e => { e.preventDefault(); const nw = $('#fxa').querySelector('[name=nw]').value.trim().toUpperCase();
     if (!/^\d{1,6}[A-Z\-\/]?\d{0,4}$/.test(nw)) return toast('Admission No.: digits, optionally with a suffix');
     if (nw === arg.adm_no) return toast('That is the same number');
