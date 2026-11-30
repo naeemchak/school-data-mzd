@@ -42,7 +42,7 @@ function challanCard(d) {
   const list = (d.challans || []).slice().reverse().map(c => {
     const st = c.status === 'Deposited' ? `<span class="badge o">Deposited ${esc(dmy(c.deposit_date))}</span>` : c.status === 'Cancelled' ? '<span class="badge">Cancelled</span>' : '<span class="badge w">Not yet deposited</span>';
     return `<div class="it"><div class="grow"><b>Rs ${fmtN(c.total)}</b> · ${esc(String(c.months).split(' ').map(monthLabel).join(', '))}<div class="sub">${esc(c.no)} · ${esc(String(c.heads).split(' ').map(h => (CH.HEADS.find(x => x[0] === h) || [h, h])[1]).join(', '))}${c.txn_no ? ' · ' + esc(c.bank) + ' txn ' + esc(c.txn_no) : ''}</div></div>${st}
-      <span class="chbtn">${c.status !== 'Cancelled' ? `<button class="btn alt" onclick="CHA.print('${esc(c.no)}')">PDF</button>` : ''}${c.status === 'Printed' ? `<button class="btn" onclick="go('chdep',{no:'${esc(c.no)}'})">Record deposit</button>` : ''}</span></div>`; }).join('');
+      <span class="chbtn">${c.status !== 'Cancelled' ? `<button class="btn alt" onclick="CHA.print('${esc(c.no)}')">PDF</button>` : ''}${c.status === 'Printed' ? `<button class="btn" onclick="go('chdep',{no:'${esc(c.no)}'})">Record deposit</button>` : ''}${typeof DEPFIX !== 'undefined' && DEPFIX.canCh(c) ? `<button class="btn alt" onclick="go('chfix',{no:'${esc(c.no)}'})">Correct</button>` : ''}</span></div>`; }).join('');
   return `<div class="card" id="chc"><h2>Fee challan · Account No. 101</h2><div class="ur">فیس چالان</div>
     <p class="muted">Made from the enrolment saved, at the notified rates (1989 refugees exempt, ECE not charged). Choose the months and fees to deposit; the challan prints three copies on one A4 page: bank, institution, district office. Works without internet.</p>
     ${out ? `<div class="msg w"><b>Not yet on a challan this school year</b><ul class="chdue">${out}</ul></div>` : ms.length ? '<p class="muted">Every fee due this school year is on a challan.</p>' : '<p class="muted">Enter this month\'s enrolment first.</p>'}
@@ -113,6 +113,32 @@ BIND.chdep = arg => {
     saveD(d); toast('Deposit recorded'); back(); };
   $('#chx').onclick = () => { if (!confirm('Cancel this challan? Use this only if it was not deposited (for example, printed with a mistake).')) return;
     queue('cancelChallan', { no: arg.no }, 'Cancel challan ' + arg.no); const d = D(); d.challans.find(x => x.no === arg.no).status = 'Cancelled'; saveD(d); back(); };
+};
+
+/* correct a recorded deposit once (v4J.3) */
+V.chfix = arg => {
+  const d = D(), c = (d.challans || []).find(x => x.no === arg.no); if (!c) return '<div class="card"><p>Challan not found.</p></div>';
+  return `<div class="card"><h2>Correct the deposit</h2><p class="muted">Challan ${esc(c.no)} · Rs ${fmtN(c.total)} · recorded: ${esc(c.bank || '')} txn ${esc(c.txn_no || '')}, ${esc(dmy(c.deposit_date))}</p><p class="muted">${DEPFIX.rule()}</p></div>
+    <form class="card" id="chff"><h3>Details wrong</h3><p class="muted">Copy from the bank's stamp on the institution's copy.</p>
+    <label>Bank *</label><select name="bank">${opts(S.boot.meta.challanBanks && S.boot.meta.challanBanks.length ? S.boot.meta.challanBanks : ['State Bank of Pakistan', 'National Bank of Pakistan', 'Bank of AJK'], c.bank, '— choose —')}</select>
+    <label>Branch</label><input name="branch" value="${esc(c.branch || '')}">
+    <label>Transaction / scroll No. *</label><input name="txn_no" value="${esc(c.txn_no || '')}" autocomplete="off">
+    <label>Date of deposit *</label><input type="date" name="deposit_date" value="${esc(c.deposit_date || '')}"><button class="btn">Save correction</button></form>
+    <form class="card" id="chfu"><h3>Recorded against the wrong challan</h3><p class="muted">The challan goes back to "not yet deposited"; record the deposit again on the right challan, or cancel this one.</p>
+    <label>Reason *</label><input name="remark"><button class="btn warn">Withdraw this deposit record</button></form>`;
+};
+BIND.chfix = arg => {
+  if (!$('#chff')) return;
+  $('#chff').onsubmit = e => { e.preventDefault(); const o = formData($('#chff'));
+    if (!o.bank || !o.txn_no || !o.deposit_date) return toast('Bank, transaction number and date are required'); if (o.deposit_date > today()) return toast('The date cannot be in the future');
+    queue('correctChallanDeposit', Object.assign({ no: arg.no, action: 'fix' }, o), 'Correct deposit of challan ' + arg.no);
+    const d = D(), c = d.challans.find(x => x.no === arg.no); Object.assign(c, o, { corrected_on: now_() });
+    (d.deposits || []).filter(x => x.challan_no === arg.no).forEach(x => { x.challan_date = o.deposit_date; }); saveD(d); toast('Correction saved'); back(); };
+  $('#chfu').onsubmit = e => { e.preventDefault(); const r = formData($('#chfu')).remark.trim(); if (!r) return toast('Give the reason');
+    if (!confirm('Withdraw the deposit record of this challan?')) return;
+    queue('correctChallanDeposit', { no: arg.no, action: 'undo', remark: r }, 'Withdraw deposit of challan ' + arg.no);
+    const d = D(), c = d.challans.find(x => x.no === arg.no); Object.assign(c, { status: 'Printed', bank: '', branch: '', txn_no: '', deposit_date: '', corrected_on: now_() });
+    d.deposits = (d.deposits || []).filter(x => x.challan_no !== arg.no); saveD(d); toast('Deposit record withdrawn'); back(); };
 };
 
 /* ---------- the PDF: three copies, A4 landscape ---------- */

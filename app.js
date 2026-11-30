@@ -559,7 +559,7 @@ V.emp = arg => {
   <h3>First appointment in the department</h3>
   <div class="row"><div><label>Date *</label><input type="date" name="first_appt_date" value="${esc(e.first_appt_date)}"></div>
   <div><label>BPS *</label><select name="first_bps">${opts(BPS, e.first_bps, '—')}</select></div></div>
-  <label>Designation at first appointment *</label><input name="first_designation" value="${esc(e.first_designation)}" placeholder="e.g. Primary Teacher">
+  <label>Designation at first appointment *</label><input name="first_designation" value="${esc(e.first_designation)}" placeholder="choose, e.g. Primary Teacher" list="alltitles">${titleList()}
   <label>Mode of first appointment</label><select name="appt_mode">${opts(MODE, e.appt_mode, '—')}</select>
   <h3>Present post</h3>
   <label>Post occupied (sanctioned post in the institution's budget) *</label><select name="post_id">${opts(posts, e.post_id, '— choose —')}</select>
@@ -614,9 +614,11 @@ const EMPPDF = {
         ['Academic qualification', e.qualification || '–', 'Professional qualification', e.prof_qualification || '–'], ['Own job title', (e.own_designation || e.designation) + (e.own_bps ? ' (BPS-' + e.own_bps + ')' : ''), 'Employment status', e.service_status || '–']]);
       h('First appointment');
       kv([['Date', dm(e.first_appt_date), 'Designation', e.first_designation + (e.first_bps ? ' (BPS-' + e.first_bps + ')' : '')], ['Mode of appointment', e.appt_mode || '–', '', '']]);
-      h('Promotions');
-      const pr = (f.promotions || []).map(x => [dm(x.date), x.from_designation || '', (x.to_designation || '') + (x.to_bps ? ' (BPS-' + x.to_bps + ')' : ''), x.order_no || '–']);
-      y = PDFK.table(doc, { x: 14, y, cols: [{ h: 'Date', w: 24 }, { h: 'From', w: 50 }, { h: 'Promoted to', w: 60 }, { h: 'Order No. and date', w: W - 28 - 134 }], rows: pr.length ? pr : [['–', 'None recorded', '', '']], fs: 8.6, pad: 1.3 }) + 4;
+      h('Changes in post and scale');
+      const kindS = k => ({ 'Appointment by selection (PSC / testing agency)': 'Appointment by selection', 'Upgradation / re-designation': 'Upgradation (Govt)', 'Personal / Time Scale': 'Personal / Time Scale' })[k] || k;
+      const pr = (f.path || (f.promotions || []).map(x => ({ date: x.date, kind: x.kind || 'Promotion', from: x.from_designation, to: (x.to_designation || '') + (x.to_bps ? ' (BPS-' + x.to_bps + ')' : ''), basis: x.order_no })))
+        .filter(x => !x.na).map(x => [dm(x.date), kindS(x.kind), x.from || '', x.to || '', x.basis || '–']);
+      y = PDFK.table(doc, { x: 14, y, cols: [{ h: 'Date', w: 22 }, { h: 'Type', w: 34 }, { h: 'From', w: 40 }, { h: 'To', w: 40 }, { h: 'Order / notification', w: W - 28 - 136 }], rows: pr.length ? pr : [['–', 'None recorded', '', '', '']], fs: 8.2, pad: 1.2 }) + 4;
       h('Postings (oldest first)');
       const po = (f.postings || []).map(x => [x.station_name || x.station, x.designation || '', dm(x.from_date), x.to_date ? dm(x.to_date) : 'to date', x.order_no || '–']);
       y = PDFK.table(doc, { x: 14, y, cols: [{ h: 'Station', w: 58 }, { h: 'Designation', w: 42 }, { h: 'From', w: 22 }, { h: 'To', w: 22 }, { h: 'Order No. and date', w: W - 28 - 144 }], rows: po.length ? po : [['None recorded', '', '', '', '']], fs: 8.6, pad: 1.3 }) + 4;
@@ -631,23 +633,34 @@ const EMPPDF = {
     } catch (err) { toast(err.message || String(err)); }
   }
 };
-function histEditor(promos, posts) {
-  const pr = (x = {}) => `<div class="hist" data-h="p"><div class="row"><div><label>Date of promotion</label><input type="date" data-f="date" value="${esc(x.date)}"></div>
+/* changes in post and scale (v4J.3): each with its type; government upgradations are applied by the app and listed, not entered */
+const CHANGE_KINDS = () => (S.boot && S.boot.meta.changeKinds) || ['Promotion', 'Appointment by selection (PSC / testing agency)', 'Personal / Time Scale', 'Upgradation / re-designation', 'Other'];
+function histEditor(promos, posts, auto) {
+  const pr = (x = {}) => `<div class="hist" data-h="p"><label>Type of change</label><select data-f="kind">${opts(CHANGE_KINDS(), x.kind || 'Promotion')}</select>
+    <div class="row"><div><label>Date</label><input type="date" data-f="date" value="${esc(x.date)}"></div>
     <div><label>New BPS</label><select data-f="to_bps">${opts(BPS, x.to_bps, '—')}</select></div></div>
-    <label>From designation</label><input data-f="from_designation" value="${esc(x.from_designation)}">
-    <label>Promoted to (designation)</label><input data-f="to_designation" value="${esc(x.to_designation)}">
-    <label>Order No. and date</label><input data-f="order_no" value="${esc(x.order_no)}"></div>`;
+    <label>From designation</label><input data-f="from_designation" value="${esc(x.from_designation)}" list="alltitles">
+    <label>New designation <small class="muted">(leave empty for a personal / time scale)</small></label><input data-f="to_designation" value="${esc(x.to_designation)}" list="alltitles">
+    <label>Order No. and date <small class="muted">(appointment order for a selection; not needed for a time scale)</small></label><input data-f="order_no" value="${esc(x.order_no)}"></div>`;
+  const au = (auto || []).map(a => `<div class="it"><div class="grow"><b>${esc(dmy(a.date))}</b> · ${esc(a.from)} → ${esc(a.to)}<div class="sub">${esc(a.basis)}</div></div>
+    <label class="chk"><input type="checkbox" class="upgna" data-id="${esc(a.auto)}" ${a.na ? 'checked' : ''}> Not applicable</label></div>`).join('');
   const po = (x = {}) => `<div class="hist" data-h="t"><label>Station (school / office)</label><input data-f="station_name" value="${esc(x.station_name)}"><input type="hidden" data-f="station" value="${esc(x.station)}">
     <label>Designation there</label><input data-f="designation" value="${esc(x.designation)}">
     <div class="row"><div><label>From</label><input type="date" data-f="from_date" value="${esc(x.from_date)}"></div>
     <div><label>To</label><input type="date" data-f="to_date" value="${esc(x.to_date)}"></div></div>
     <label>Order No. and date</label><input data-f="order_no" value="${esc(x.order_no)}"></div>`;
   window._pr = pr; window._po = po;
-  return `<h3>Promotions (one block for each)</h3><div id="hp">${promos.map(pr).join('')}</div>
-  <button class="btn alt" type="button" onclick="document.getElementById('hp').insertAdjacentHTML('beforeend',_pr())">+ Add promotion</button>
+  return `${titleList()}${au ? `<h3>Applied by government notification</h3><p class="muted">No individual orders were issued for these; the app applies them to every record. Tick only if one did not apply to this employee.</p><div class="list">${au}</div>` : ''}
+  <h3>Changes in post and scale (one block for each)</h3><p class="muted">Promotion, appointment by selection through PSC / testing agency (while already in service), or personal / time scale.</p><div id="hp">${promos.map(pr).join('')}</div>
+  <button class="btn alt" type="button" onclick="document.getElementById('hp').insertAdjacentHTML('beforeend',_pr())">+ Add change</button>
   <h3>Previous postings (transfer history, oldest first)</h3><div id="ht">${posts.map(po).join('')}</div>
   <button class="btn alt" type="button" onclick="document.getElementById('ht').insertAdjacentHTML('beforeend',_po())">+ Add posting</button>
   <p class="muted">The posting at this institution is added automatically from the joining date.</p>`;
+}
+function titleList() {
+  if (document.getElementById('alltitles')) return '';
+  const t = [...new Set([].concat((S.boot.meta.designations || []).map(x => x[0]), (S.boot.meta.oldTitles || []).map(x => x[0])))].sort();
+  return `<datalist id="alltitles">${t.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
 }
 function readHist(kind) {
   return Array.from(document.querySelectorAll(`[data-h="${kind}"]`)).map(b => {
@@ -670,7 +683,7 @@ BIND.emp = async arg => {
         // the posting at this institution is entered in the box under the joining date, not in the history
         const here = f.postings.filter(x => x.station === S.emis && !x.to_date).pop();
         if (here && $('#jord') && !$('#jord').value) $('#jord').value = here.order_no || '';
-        $('#histbox').innerHTML = histEditor(f.promotions, f.postings.filter(x => x !== here));
+        $('#histbox').innerHTML = histEditor(f.promotions, f.postings.filter(x => x !== here), (f.path || []).filter(x => x.auto));
         histLoaded = true;
       }
     } catch (e) { }
@@ -707,6 +720,7 @@ BIND.emp = async arg => {
     const payload = { mode: isNew ? 'new' : 'update', employee: f };
     if (histLoaded) {
       payload.promotions = readHist('p');
+      f.upg_na = [...document.querySelectorAll('.upgna:checked')].map(x => x.dataset.id).join(' ');
       const posts = readHist('t').filter(x => !(x.station === S.emis && !x.to_date));   // earlier postings, including any earlier spell at this institution
       posts.push({ station: S.emis, station_name: inst().name, designation: f.designation, from_date: f.joined_on, to_date: '', order_no: joinOrder });   // keeps the order No. of the present posting
       payload.postings = posts;
@@ -750,7 +764,7 @@ BIND.receive = () => {
       const posts = d.posts.slice().sort((a, b) => b.bps - a.bps).map(p => [p.post_id, `${p.designation} (BPS-${p.bps})`]);
       $('#rr').innerHTML = `<div class="hist"><b>${esc(e.name)}</b> ${rel(e.gender)} ${esc(e.father_name)}<div class="sub">${esc(e.own_designation || e.designation)} (own title) · BPS ${esc(e.own_bps || e.post_bps)} · now at ${esc(f.station_name)}</div>
         <div class="sub">Born ${esc(dmy(e.dob))} · first appointed ${esc(dmy(e.first_appt_date))} as ${esc(e.first_designation)}</div>
-        <div class="sub">Promotions: ${f.promotions.map(p => esc(p.to_designation) + ' (' + esc(dmy(p.date)) + ')').join('; ') || 'none'}</div>
+        <div class="sub">Changes in post and scale: ${(f.path || []).filter(p => !p.na).map(p => esc(p.to) + ' (' + esc(dmy(p.date)) + ')').join('; ') || 'none'}</div>
         <div class="sub">Postings: ${f.postings.map(p => esc(p.station_name) + ' ' + esc(dmy(p.from_date)) + '–' + esc(dmy(p.to_date) || 'now')).join('; ')}</div></div>
         ${e.emis === S.emis ? '<div class="msg o">Already at this institution.</div>' : `<div id="cf">
         <label>Post occupied at this institution *</label><select name="post_id">${opts(posts, '', '— choose —')}</select>
@@ -860,7 +874,8 @@ V.fees = () => {
   const d = D(); if (!d) return noData();
   if (d.inst.level === 'Primary' && role() === 'SCHOOL') return '<div class="card"><h2>Fees</h2><p>Primary-school fees are collected, deposited and entered by the AEO.</p></div>' + feeRatesCard();
   const months = recentMonths(3);
-  const deps = d.deposits.slice().reverse().map(x => `<div class="it"><div class="grow"><b>Rs ${esc(x.amount)}</b> · ${esc(x.account)}<div class="sub">Challan ${esc(x.challan_no)}, ${esc(dmy(x.challan_date))} · for ${monthLabel(x.month)} · ${esc(x.status)}</div></div></div>`).join('');
+  const deps = d.deposits.slice().reverse().map(x => `<div class="it"><div class="grow"><b>Rs ${esc(x.amount)}</b> · ${esc(x.account)}${x.advance === 'Yes' ? ' <span class="badge w">Advance</span>' : ''}<div class="sub">Challan ${esc(x.challan_no)}, ${esc(dmy(x.challan_date))} · for ${monthLabel(x.month)} · ${esc(x.status)}${x.corrected_on ? ' · corrected' : ''}</div></div>
+    ${DEPFIX.can(x) ? `<button class="btn alt" onclick="go('depfix',{id:'${esc(x.id)}'})">Correct</button>` : ''}</div>`).join('');
   return `<div class="card" id="ff"><h2>Fee collection</h2><div class="ur">فیس کی وصولی</div>
   <label>Month</label><select id="fm">${opts(months.map(m => [m, monthLabel(m)]), months[0])}</select>
   <div id="fx"></div><button class="btn full" id="fs">Save collection</button></div>
@@ -910,6 +925,50 @@ BIND.fees = () => {
     saveD(d); toast('Saved');
   };
 };
+/* correcting a deposit (v4J.3): once, within 7 days of recording it (deposits already recorded: until 07-12-2026); DDEO and DEO office at any time */
+const DEPFIX = {
+  officer: () => ['DDEO', 'DEO_OFFICE', 'ADMIN'].includes(role()),
+  can(x) { if (role() === 'VIEWER' || x.status === 'Cancelled' || x.advance === 'Yes' || !x.id || x.status === 'Not sent yet') return false;
+    if (/^Challan /.test(x.remark || '') && (D().challans || []).some(c => c.no === x.challan_no)) return false;
+    if (DEPFIX.officer()) return true; if (x.corrected_on) return false;
+    const m = S.boot.meta, t = today(); if (t <= (m.depositFixUntil || '')) return true;
+    const rec = String(x.submitted_on || '').slice(0, 10); return !!rec && (new Date(t) - new Date(rec)) / 864e5 <= (m.depositFixDays || 7); },
+  canCh(c) { if (role() === 'VIEWER' || c.status !== 'Deposited' || c._pending) return false; if (DEPFIX.officer()) return true; if (c.corrected_on) return false;
+    const m = S.boot.meta, t = today(); if (t <= (m.depositFixUntil || '')) return true;
+    const rec = String(c.deposited_on || '').slice(0, 10); return !!rec && (new Date(t) - new Date(rec)) / 864e5 <= (m.depositFixDays || 7); },
+  rule: () => DEPFIX.officer() ? 'Officers can correct at any time; the old values are kept on the record.' : `A deposit can be corrected <b>once</b>, within ${S.boot.meta.depositFixDays || 7} days of recording it${today() <= (S.boot.meta.depositFixUntil || '') ? ' (deposits already recorded: until ' + dmy(S.boot.meta.depositFixUntil) + ')' : ''}. The old values are kept on the record and seen by the officers.`
+};
+V.depfix = arg => {
+  const d = D(), x = d.deposits.find(y => y.id === arg.id); if (!x) return '<div class="card"><p>Deposit not found.</p></div>';
+  const later = []; { let m = x.month; for (let k = 0; k < 12; k++) { const dt = new Date(m + '-01'); dt.setMonth(dt.getMonth() + 1); m = dt.toISOString().slice(0, 7); later.push(m); } }
+  return `<div class="card"><h2>Correct this deposit</h2><p class="muted">Rs ${esc(x.amount)} · ${esc(x.account)} · challan ${esc(x.challan_no)}, ${esc(dmy(x.challan_date))} · for ${monthLabel(x.month)}</p><p class="muted">${DEPFIX.rule()}</p></div>
+  <form class="card" id="dfx"><h3>Details wrong</h3><p class="muted">Copy them from the bank's stamped copy.</p>
+    <label>Fees of month</label><select name="month">${opts(recentMonths(6).map(m => [m, monthLabel(m)]), x.month)}</select>
+    <div class="row"><div><label>Challan No.</label><input name="challan_no" value="${esc(x.challan_no)}"></div><div><label>Challan date</label><input type="date" name="challan_date" value="${esc(x.challan_date)}"></div></div>
+    <div class="row"><div><label>Amount (Rs)</label><input name="amount" inputmode="numeric" value="${esc(x.amount)}"></div><div><label>Bank and branch</label><input name="bank_branch" value="${esc(x.bank_branch || '')}"></div></div>
+    <label>What was wrong *</label><input name="remark"><button class="btn">Save correction</button></form>
+  ${x.account === S.boot.meta.accounts[0] ? `<form class="card" id="dsp"><h3>Part of it was fees of later months (advance)</h3><p class="muted">Collecting fees in advance is not allowed. If it happened, record which months the money was for: the part for later months is shown to officers as <b>advance</b> and counted in those months.</p>
+    <label>For ${monthLabel(x.month)} (Rs)</label><input data-m="${esc(x.month)}" inputmode="numeric">
+    ${later.slice(0, 6).map(m => `<label>For ${monthLabel(m)} (Rs)</label><input data-m="${m}" inputmode="numeric">`).join('')}
+    <p class="muted" id="dspt">Total must be Rs ${esc(x.amount)}.</p><button class="btn">Record as advance</button></form>` : ''}
+  <form class="card" id="dcx"><h3>Entered by mistake</h3><label>Reason *</label><input name="remark"><button class="btn warn">Cancel this deposit</button></form>`;
+};
+BIND.depfix = arg => {
+  if (!$('#dfx')) return;
+  const local = upd => { const d = D(), x = d.deposits.find(y => y.id === arg.id); Object.assign(x, upd, { corrected_on: now_() }); saveD(d); back(); };
+  $('#dfx').onsubmit = e => { e.preventDefault(); const f = formData($('#dfx')); if (!f.remark.trim()) return toast('Say what was wrong');
+    if (!/^\d+$/.test(f.amount) || !Number(f.amount)) return toast('Amount must be whole rupees'); if (f.challan_date > today()) return toast('The date cannot be in the future');
+    queue('correctDeposit', { id: arg.id, action: 'fix', fix: f }, 'Correct deposit ' + f.challan_no); local({ month: f.month, challan_no: f.challan_no, challan_date: f.challan_date, amount: f.amount, bank_branch: f.bank_branch }); };
+  if ($('#dsp')) { const tot = () => [...$('#dsp').querySelectorAll('[data-m]')].reduce((s, i) => s + Number(i.value || 0), 0); const x = D().deposits.find(y => y.id === arg.id);
+    $('#dsp').oninput = () => { $('#dspt').textContent = `Total Rs ${tot()} of Rs ${x.amount}.`; };
+    $('#dsp').onsubmit = e => { e.preventDefault(); const parts = [...$('#dsp').querySelectorAll('[data-m]')].map(i => ({ month: i.dataset.m, amount: Number(i.value || 0) }));
+      if (tot() !== Number(x.amount)) return toast('The parts must add up to Rs ' + x.amount); if (!parts[0].amount || parts.filter(p => p.amount).length < 2) return toast('Give this month\'s part and at least one later month');
+      queue('correctDeposit', { id: arg.id, action: 'split', parts: parts.filter((p, k) => k === 0 || p.amount) }, 'Advance split ' + x.challan_no);
+      const d = D(); parts.slice(1).filter(p => p.amount).forEach(p => d.deposits.push(Object.assign({}, x, { id: '', month: p.month, amount: p.amount, advance: 'Yes', status: 'Not sent yet' }))); saveD(d); local({ amount: parts[0].amount }); }; }
+  $('#dcx').onsubmit = e => { e.preventDefault(); const r = formData($('#dcx')).remark.trim(); if (!r) return toast('Give the reason');
+    if (!confirm('Cancel this deposit record? Use only if it was entered by mistake.')) return;
+    queue('correctDeposit', { id: arg.id, action: 'cancel', remark: r }, 'Cancel deposit'); local({ status: 'Cancelled' }); };
+};
 V.deposit = () => {
   const months = recentMonths(3);
   return `<div class="card" id="pf2"><h2>Add deposit challan</h2>
@@ -923,6 +982,9 @@ BIND.deposit = () => {
   $('#ps').onclick = () => {
     const f = formData($('#pf2'));
     if (!f.challan_no || !f.challan_date || !Number(f.amount)) return toast('Challan No., date and amount are required');
+    { const d0 = D(), { ex } = expected(d0, f.month), due = ex.tuition + ex.admission + ex.annual_fund, A0 = S.boot.meta.accounts[0];
+      const already = d0.deposits.filter(x => x.month === f.month && x.account === A0 && x.status !== 'Cancelled').reduce((s, x) => s + Number(x.amount || 0), 0);
+      if (f.account === A0 && due && already + Number(f.amount) > due && !f.remark.trim()) return toast(`Rs ${f.amount} is more than the fee due for ${monthLabel(f.month)} (Rs ${Math.max(0, due - already)} left). Write the reason in Remarks. Advance fee is not allowed.`); }
     f.emis = S.emis; f.id = uid();
     queue('saveDeposit', { deposit: f }, 'Challan ' + f.challan_no);
     const d = D(); d.deposits.push(Object.assign({ status: 'Not sent yet' }, f)); saveD(d); back();
