@@ -20,7 +20,7 @@ BIND.receive = () => {
       const P = j.person;
       const who = `<div class="hist"><b>${esc(P.name)}</b> ${rel(P.gender)} ${esc(P.father_name)}<div class="sub">Present posting: ${esc(P.station)}</div></div>`;
       if (j.here) { $('#rr').innerHTML = who + '<div class="msg o">Already at this institution.</div>'; return; }
-      const attach = `<details class="att"><summary>Attach as surplus (needs the DEO's approval)</summary>
+      const attach = `<details class="att"><summary>Attached here from another institution, or surplus (needs the DEO's approval)</summary>
         <p class="muted">For an employee who is surplus and is attached to this institution although it has no post for him, so that his attendance is marked here. He is flagged as surplus.</p>
         <div id="af"><label>Situation *</label><select name="kind">${opts([['with_parent', 'Has a parent institution but is allowed to serve here'], ['no_parent', 'Has no parent institution (e.g. post filled while on long leave)']], '', '— choose —')}</select>
         <div id="asal" hidden><label>Salary paid through *</label><select name="salary_source">${opts(S.boot.meta.salarySources || ['Finance Department special approval', 'Against the salary budget of a vacant post (administrative approval)', 'Other'], '', '— choose —')}</select></div>

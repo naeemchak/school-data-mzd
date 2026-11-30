@@ -68,7 +68,7 @@ const DASH = (() => {
         + fig(passRate == null ? '–' : passRate + '%', 'Pass rate', R.exam ? esc(R.exam) : 'No result entered yet')
       : fig(`${nf(E.reporting)}<small>/${nf(d.institutions.total)}</small>`, 'Institutions reporting', 'Enrolment updated this or last month')
         + fig(nf(E.total), 'Students enrolled', E.census ? `EMIS census: ${nf(E.census)}` : '')
-        + fig(nf(St.total), 'Staff on register', `${nf(St.verified)} verified`)
+        + fig(nf(St.total), 'Staff on register', `${nf(St.verified)} tentatively verified`)
         + fig(nf(P.vacant), 'Vacant posts', P.sanctioned ? `${vacRate}% of ${nf(P.sanctioned)} sanctioned` : '', 'warn');
 
     const hero = `<section class="db-hero">

@@ -138,6 +138,8 @@ async function refreshBoot() {
 const inst = () => { const b = (S.boot && S.boot.institutions || []).find(i => i.emis === S.emis), d = (D() || {}).inst;
   return d && d.emis === S.emis ? Object.assign({}, b || {}, d) : b || d || {}; };
 const role = () => S.user && S.user.role;
+/** during the roll-out every verification is tentative (against the record entered); substantive verification against the service book follows through hubs (v4J.4) */
+const verLabel = e => e.verified === 'Verified' ? (e.verify_basis === 'Substantive' ? 'Substantively verified' : 'Tentatively verified') : 'Unverified';
 
 /* ---------------- navigation ---------------- */
 function go(view, arg) { S.stack.push([S.view, S.arg]); S.view = view; S.arg = arg; try { history.pushState({ v: view }, ''); } catch (e) { } render(); window.scrollTo(0, 0); }
@@ -319,7 +321,7 @@ V.staff = () => {
     <div class="sub">${outOfTitle(e) ? esc(e.own_designation) + ' <span class="badge w">' + (e.placement === 'Current charge basis' ? 'current charge' : e.placement === 'Officiating basis' ? 'officiating' : BASES.includes(e.placement) ? 'against' : 'basis not stated') + ': ' + esc(e.designation) + ' post</span>' : esc(e.designation)} · BPS ${esc(e.post_bps)}${e.personal_bps && e.personal_bps !== e.post_bps ? ' (personal ' + esc(e.personal_bps) + ')' : ''} · ${esc(e.service_status)}
     ${e.charge_type ? '<br><span class="badge">' + esc(e.charge_type) + ': ' + esc(e.charge_designation) + '</span>' : ''}
     ${e.attached_here ? '<br><span class="badge w">Surplus · attached here from ' + esc(e.emis) + '</span>' : e.attached_to ? '<br><span class="badge w">Surplus · attached to ' + esc(e.attached_to) + '</span>' : e.surplus ? '<br><span class="badge w">' + esc(e.surplus) + (e.salary_source ? ' · salary: ' + esc(e.salary_source) : '') + '</span>' : ''}</div></div>
-    ${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${e.verified === 'Verified' ? 'Verified' : 'Unverified'}</span></div>`).join('');
+    ${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${verLabel(e)}</span></div>`).join('');
   // requests from other institutions for this institution's staff: confirm relieving or reject
   const out = (d.transfersOut || []).filter(t => t.status === 'Awaiting outgoing institution').map(t =>
     `<div class="it"><div class="grow"><b>${esc(t.name)}</b> · ${esc(t.designation)}<div class="sub">Requested by ${esc(t.to_name)} · order ${esc(t.order_no)}${t.order_date ? ' dt ' + esc(dmy(t.order_date)) : ''} · joined there ${esc(dmy(t.joined_on))}</div>
@@ -562,25 +564,49 @@ V.emp = arg => {
   <label>Designation at first appointment *</label><input name="first_designation" value="${esc(e.first_designation)}" placeholder="choose, e.g. Primary Teacher" list="alltitles">${titleList()}
   <label>Mode of first appointment</label><select name="appt_mode">${opts(MODE, e.appt_mode, '—')}</select>
   <h3>Present post</h3>
-  <label>Post occupied (sanctioned post in the institution's budget) *</label><select name="post_id">${opts(posts, e.post_id, '— choose —')}</select>
+  ${isNew ? `<label>How does this person serve here? *</label><select name="serve" id="serve">${opts([['post', 'On a sanctioned post of this institution'], ['attached', 'Attached here from another institution (salary drawn there)'], ['surplus', 'Surplus with no post (salary by special arrangement)']], 'post')}</select>
+  <div id="srvA" hidden><div class="msg w">The record will be kept at the parent institution, on its post, and shown here as attached. The DEO office approves.</div>${ATTF.fields()}</div>
+  <div id="srvS" hidden><div class="msg w">The DEO office approves a surplus employee without a post.</div><label>Salary paid through *</label><select name="att_salary">${opts(S.boot.meta.salarySources || [], '', '— choose —')}</select>
+  <div class="row"><div><label>Order No.</label><input name="att_order"></div><div><label>Order date</label><input type="date" name="att_date"></div></div></div>` : ''}
+  <div id="srvP"><label>Post occupied (sanctioned post in the institution's budget) *</label><select name="post_id">${opts(posts, e.post_id, '— choose —')}</select></div>
   <div class="row"><div><label>Personal BPS, if different (upgradation / move-over)</label><select name="personal_bps">${opts(BPS, e.personal_bps, 'Same as post')}</select></div>
   <div><label>Current basic pay (Rs) *</label><input name="basic_pay" value="${esc(e.basic_pay)}" inputmode="numeric"></div></div>
   <div class="row"><div><label>Employment status</label><select name="service_status">${opts(STATUS, e.service_status)}</select></div>
   <div><label>Joined this institution on *</label><input type="date" name="joined_on" value="${esc(e.joined_on)}"></div></div>
   <label>Order No. and date of posting to this institution</label><input name="join_order" id="jord" placeholder="e.g. DEO 11954-55 dt 15-11-2019" value="">
   <label>Present duty status</label><select name="duty_status">${opts(DUTY, e.duty_status)}</select>
-  <label>Actually working at (only if attached elsewhere)</label><input name="working_at" value="${esc(e.working_at)}">
   ${placementBlock(e, posts)}
   <div id="histbox">${isNew ? histEditor([], []) : `<p class="muted">${navigator.onLine ? 'Loading service history…' : 'Service history can be viewed and edited when online.'}</p>`}</div>
   ${arg.review ? `<div class="decide"><button class="btn" id="es">Save changes</button><button class="btn" style="background:var(--ok)" onclick="decide('approve')">Approve record</button><button class="btn warn" onclick="decide('return')">Return with remarks</button></div>`
     : `<button class="btn full" id="es">${isNew ? 'Save employee' : 'Save changes'}</button>
   ${isNew ? '' : `<button class="btn warn" onclick="go('depart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">Record retirement / death / leaving district</button>`}`}
+  ${!isNew && e.cnic && e.post_id && !e.attached_to && !e.attached_here && role() !== 'VIEWER' && e.emis === S.emis ? `<details class="fixbox" id="atfix"><summary><b>Attached here, not on our post?</b></summary>
+    <p class="muted">If this person holds a post at another institution and draws his salary there, but works here under an attachment order, the record is moved to that post and shown here as attached. This post becomes vacant again. The DEO office approves.</p>
+    ${ATTF.fields()}<label>Remarks</label><input name="att_remark"><button type="button" class="btn alt" onclick="ATTF.send('${esc(e.cnic)}','${esc(e.name)}')">Send to the DEO</button></details>` : ''}
   ${!isNew && e.cnic && e.verified !== 'Verified' ? `<div class="fixbox"><h3>Entered at the wrong institution?</h3>
     <p class="muted">This record is not yet verified, so it can still be corrected.</p>
     <button class="btn alt" onclick="EMPFIX.withdraw('${esc(e.cnic)}','${esc(e.name)}')">This person does not serve here</button>
     ${role() !== 'SCHOOL' ? `<div class="row"><div><label>Move to institution</label><input id="mvq" class="search" placeholder="Type name or EMIS"><select id="mvs"></select></div></div>
     <button class="btn alt" onclick="EMPFIX.move('${esc(e.cnic)}','${esc(e.name)}')">Move record there</button>` : ''}</div>` : ''}
   </div>`;
+};
+/* attached here from a parent institution (v4J.4): parent, its post (or left for the parent), attachment order */
+const ATTF = {
+  fields: () => `<label>Parent institution (where the salary is drawn) *</label><input class="search att-q" placeholder="Type name or EMIS"><select name="att_parent" class="att-p"><option value="">— choose —</option></select>
+    <label>Post there</label><select name="att_post" class="att-post"><option value="">Not known: to be chosen by the parent institution</option></select>
+    <div class="row"><div><label>Attachment order No.</label><input name="att_order"></div><div><label>Order date</label><input type="date" name="att_date"></div></div>`,
+  bind(root) {
+    root.querySelectorAll('.att-q').forEach(q => { const sel = q.parentElement.querySelector('.att-p'), post = q.parentElement.querySelector('.att-post');
+      const fill = () => { const t = (q.value || '').toLowerCase(), list = ((S.boot && S.boot.directory) || []).filter(i => i.emis !== S.emis && (!t || (i.name + ' ' + i.emis).toLowerCase().includes(t))).slice(0, 80);
+        sel.innerHTML = '<option value="">— choose —</option>' + list.map(i => `<option value="${esc(i.emis)}">${esc(i.name)} (${esc(i.emis)})</option>`).join(''); };
+      q.oninput = fill; fill();
+      sel.onchange = async () => { post.innerHTML = '<option value="">Not known: to be chosen by the parent institution</option>'; if (!sel.value || !navigator.onLine) return;
+        try { const j = await api('parentPosts', { parent_emis: sel.value }); if (j.ok) post.innerHTML += j.posts.map(p => `<option value="${esc(p.post_id)}">${esc(p.designation)} (BPS-${esc(p.bps)}) · ${p.filled >= p.sanctioned ? 'filled ' + p.filled + '/' + p.sanctioned : (p.sanctioned - p.filled) + ' vacant'}</option>`).join(''); } catch (e) { } }; });
+  },
+  read(root) { const v = n => (root.querySelector(`[name="${n}"]`) || {}).value || ''; return { parent_emis: v('att_parent'), post_id: v('att_post'), order_no: v('att_order').trim(), order_date: v('att_date'), remark: v('att_remark').trim() }; },
+  send(cnic, name) { const a = ATTF.read($('#atfix')); if (!a.parent_emis) return toast('Choose the parent institution');
+    if (!confirm(name + ' will be shown as attached here from the parent institution, and this post becomes vacant, once the DEO office approves. Send?')) return;
+    queue('correctToAttached', Object.assign({ cnic }, a), 'Attached, not on our post: ' + name); toast('Sent to the DEO office'); back(); }
 };
 const EMPFIX = {
   done(cnic, msg) { const d = D(); if (d) { d.employees = d.employees.filter(x => x.cnic !== cnic); saveD(d); } toast(msg); if (S.view === 'emp' && S.arg && S.arg.review) { go('approvals'); return; } S.stack.pop(); back(); },
@@ -624,7 +650,7 @@ const EMPPDF = {
       y = PDFK.table(doc, { x: 14, y, cols: [{ h: 'Station', w: 58 }, { h: 'Designation', w: 42 }, { h: 'From', w: 22 }, { h: 'To', w: 22 }, { h: 'Order No. and date', w: W - 28 - 144 }], rows: po.length ? po : [['None recorded', '', '', '', '']], fs: 8.6, pad: 1.3 }) + 4;
       h('Present posting');
       kv([['Institution', f.station_name || e.emis, 'Post occupied', e.designation + ' (BPS-' + e.post_bps + ')'], ['Joined on', dm(e.joined_on), 'Basis', e.placement || 'Own post']]);
-      doc.setFontSize(9); doc.text(PDFK.t(ver ? `Verified by ${e.verified_by || ''} on ${e.verified_on ? dmy(String(e.verified_on).slice(0, 10)) : ''} (supervising officer, against the record entered).` : 'Verification: pending with the supervising officer.') + ' To be checked against the service book and the orders.', 14, y); y += 6;
+      doc.setFontSize(9); doc.text(doc.splitTextToSize(PDFK.t(ver ? `${e.verify_basis === 'Substantive' ? 'Substantively verified (service book seen)' : 'Tentatively verified'} by ${e.verified_by || ''} on ${e.verified_on ? dmy(String(e.verified_on).slice(0, 10)) : ''}, against the record entered; to be confirmed against the service book.` : 'Verification: pending with the supervising officer. To be checked against the service book and the orders.'), W - 28), 14, y); y += 4; y += 6;
       if (miss.length) { doc.setTextColor(160, 40, 30); doc.text(doc.splitTextToSize(PDFK.t('Missing: ' + miss.join('; ')), W - 28), 14, y); doc.setTextColor(0); y += 5 * Math.ceil(miss.join('; ').length / 110) + 3; }
       const sy = Math.max(y + 18, H - 32); doc.setDrawColor(90);
       [['Employee', 14], ['Head of institution / office', 80], ['Verifying officer', 146]].forEach(([l, x]) => { doc.line(x, sy, x + 50, sy); doc.setFontSize(8.5); doc.text(l, x + 25, sy + 4, { align: 'center' }); });
@@ -669,6 +695,8 @@ function readHist(kind) {
 }
 BIND.emp = async arg => {
   if ($('#mvq')) { $('#mvq').oninput = () => EMPFIX.fill(); EMPFIX.fill(); }
+  ATTF.bind(document);
+  if ($('#serve')) $('#serve').onchange = () => { const v = $('#serve').value; $('#srvA').hidden = v !== 'attached'; $('#srvS').hidden = v !== 'surplus'; $('#srvP').hidden = v !== 'post'; };
   const isNew = arg.mode === 'new';
   let histLoaded = isNew;
   bindPlacement($('#ef'));
@@ -695,7 +723,11 @@ BIND.emp = async arg => {
     f.cnic = f.cnic.slice(0, 5) + '-' + f.cnic.slice(5, 12) + '-' + f.cnic.slice(12);
     if ($('#pnona') && $('#pnona').checked) f.personnel_no = 'Not allotted';
     else if (!f.personnel_no) return toast('Write the Personnel No., or tick "Not allotted yet"');
-    for (const k of ['name', 'father_name', 'dob', 'first_appt_date', 'first_bps', 'first_designation', 'post_id', 'basic_pay', 'joined_on', 'mobile'])
+    const serve = f.serve || 'post'; delete f.serve; const attach = serve === 'attached' ? ATTF.read($('#srvA')) : serve === 'surplus' ? { salary_source: f.att_salary, order_no: f.att_order, order_date: f.att_date } : null;
+    ['att_parent', 'att_post', 'att_order', 'att_date', 'att_salary', 'att_remark'].forEach(k => delete f[k]);
+    if (serve === 'attached' && !attach.parent_emis) return toast('Choose the parent institution (where the salary is drawn)');
+    if (serve === 'surplus' && !attach.salary_source) return toast('Say how the salary is paid');
+    for (const k of ['name', 'father_name', 'dob', 'first_appt_date', 'first_bps', 'first_designation'].concat(serve === 'post' ? ['post_id'] : [], ['basic_pay', 'joined_on', 'mobile']))
       if (!f[k]) return toast('Please fill: ' + ($(`[name="${k}"]`).previousElementSibling || {}).textContent);
     if (isNew && d.employees.some(x => x.cnic === f.cnic)) return toast('This CNIC is already on your register');
     const mob = v => !v || /^03\d{2}-?\d{7}$/.test(v.replace(/\s/g, ''));
@@ -706,7 +738,9 @@ BIND.emp = async arg => {
     if (f.joined_on < f.first_appt_date) return toast('Joining this institution cannot be before the first appointment');
     if (f.joined_on > today() || f.first_appt_date > today()) return toast('Dates cannot be in the future');
     if (!/^\d+$/.test(f.basic_pay) || Number(f.basic_pay) < 10000) return toast('Basic pay should be the monthly amount in rupees');
-    const p = d.posts.find(x => x.post_id === f.post_id);
+    if (serve !== 'post') f.post_id = '';
+    const [ot, ob] = (f.own_title || '').split('|');
+    const p = serve === 'post' ? d.posts.find(x => x.post_id === f.post_id) : { designation: ot || '', bps: ob || '' };
     Object.assign(f, { emis: S.emis, designation: p.designation, post_bps: String(p.bps) });
     if (!f.own_title) return toast('Choose the employee\'s own job title from the list');
     readPlacement(f, p);
@@ -718,6 +752,7 @@ BIND.emp = async arg => {
     const joinOrder = (f.join_order || '').trim(); delete f.join_order;
     if (!histLoaded && joinOrder) return toast('Open this record with internet once, so the posting order can be saved with the service history');
     const payload = { mode: isNew ? 'new' : 'update', employee: f };
+    if (isNew && serve !== 'post') { payload.serve = serve; payload.attach = attach; }
     if (histLoaded) {
       payload.promotions = readHist('p');
       f.upg_na = [...document.querySelectorAll('.upgna:checked')].map(x => x.dataset.id).join(' ');
@@ -1348,7 +1383,7 @@ BIND.search = () => {
     $('#sr').innerHTML = found.map((e, k) => `<div class="it tap" onclick="openStaff(${k})"><div class="grow"><b>${esc(e.name)}</b> <span class="muted">${rel(e.gender)} ${esc(e.father_name || '')}</span>
       <div class="sub">${esc(e.own_designation || e.designation)}${e.own_designation && e.own_designation !== e.designation ? ' · against ' + esc(e.designation) + ' post' : ''} · BPS ${esc(e.post_bps)}</div>
       <div class="sub">${esc(e.station)}${e.halqa ? ' · ' + esc(e.halqa) : ''} · ${esc(e.cnic)}${e.personnel_no ? ' · P.No ' + esc(e.personnel_no) : ''}</div></div>
-      ${e.record_state === 'Left' ? `<span class="badge">${esc(e.duty_status || 'Left')}</span>` : `<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${e.verified === 'Verified' ? 'Verified' : 'Unverified'}</span>`}<span class="chev">›</span></div>`).join('');
+      ${e.record_state === 'Left' ? `<span class="badge">${esc(e.duty_status || 'Left')}</span>` : `<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${verLabel(e)}</span>`}<span class="chev">›</span></div>`).join('');
     S.searchFound = found;
   };
   $('#sq').oninput = () => { clearTimeout(t); t = setTimeout(run, 350); };
