@@ -88,24 +88,27 @@ async function sync() {
     const j = await r.json();
     if (j.auth) { signOut(true); return; }
     if (!j.ok) throw new Error(j.error);
-    const done = {}, errs = LS.get('errors', []);
+    const done = {}, errs = LS.get('errors', []); let busy = 0;
     j.results.forEach(x => {
+      // server busy (queue full): the entry stays on the phone and goes again next minute; never shown as rejected (v4J.2)
+      if (!x.ok && (x.busy || /lock timeout|server busy|too many simultaneous/i.test(x.error || ''))) { busy++; return; }
       done[x.client_id] = 1;
       if (!x.ok) { const it = ob.find(o => o.client_id === x.client_id); errs.push({ label: it ? it.label : '', error: x.error, ts: new Date().toISOString() }); }
     });
+    S.busy = busy ? Date.now() : 0;
     LS.set('outbox', outbox().filter(o => !done[o.client_id]));
     if (Object.keys(done).length) { S.dashStale = true; if (typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); }   // figures change after a save
     LS.set('errors', errs);
     if (j.results.some(x => !x.ok)) toast('Some entries were not accepted. See Home.');
     syncing = false;
-    if (outbox().length) return sync();
+    if (outbox().length && !busy) return sync();   // when busy, the minute timer sends again
     await refreshInst(true);
   } catch (e) { /* network trouble: keep everything, retry later */ }
   finally { syncing = false; showSync(); }
 }
 function showSync() {
   const n = outbox().length, el = $('#sync');
-  el.textContent = !S.token ? '' : n ? (navigator.onLine ? (syncing ? 'Sending ' + n + '…' : n + ' to send') : n + ' waiting · offline') : navigator.onLine ? '✓ Up to date' : 'Offline';
+  el.textContent = !S.token ? '' : n ? (navigator.onLine ? (syncing ? 'Sending ' + n + '…' : S.busy ? 'Server busy – will retry' : n + ' to send') : n + ' waiting · offline') : navigator.onLine ? '✓ Up to date' : 'Offline';
 }
 window.addEventListener('online', () => SCOPE.refresh(false));
 window.addEventListener('online', () => { showSync(); sync(); });
@@ -221,7 +224,7 @@ function bindPicker() { DASH.load($('#dash')); $('#pf').oninput = e => { $('#pl'
 window.pick = emis => { S.emis = emis; LS.set('emis', emis); S.stack = []; S.view = 'home'; render(); refreshInst(); };
 
 function errorsCard() {
-  const e = LS.get('errors', []);
+  const e = LS.get('errors', []).map(x => /lock timeout/i.test(x.error || '') ? Object.assign({}, x, { error: 'The server was busy and this entry was not saved (older app version). Please enter it again.' }) : x);
   if (!e.length) return '';
   return `<div class="card"><h2>Entries not accepted</h2>${e.slice(-8).map(x => `<div class="msg w"><b>${esc(x.label)}</b><br>${esc(x.error)}</div>`).join('')}
   <p class="muted">Correct and save these again.</p><button class="btn alt" onclick="LS.set('errors',[]);render()">Dismiss</button></div>`;
