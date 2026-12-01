@@ -33,7 +33,8 @@ const TT = {
   /** class-sections: saved sections, then the register's, then the latest enrolment's */
   sections() {
     const g = {}; const add = (c, s) => { if (CLASSES.includes(c)) g[c + '|' + (s || '')] = g[c + '|' + (s || '')] || { class: c, section: s || '', group: '', electives: [] }; };
-    TT.get().sections.forEach(s => { add(s.class, s.section); Object.assign(g[s.class + '|' + (s.section || '')], { group: s.group || '', electives: typeof s.electives === 'string' ? JSON.parse(s.electives || '[]') : (s.electives || []) }); });
+    TT.get().sections.forEach(s => { add(s.class, s.section); const el = typeof s.electives === 'string' ? JSON.parse(s.electives || '[]') : (s.electives || []);
+      Object.assign(g[s.class + '|' + (s.section || '')], { group: s.group || '', electives: el.filter(x => typeof x === 'string'), esets: s.esets || (el.find(x => x && typeof x === 'object') || {}).set || {} }); });
     if (typeof REG !== 'undefined') REG.students().forEach(st => add(st.class, st.section || ''));
     const d = D(); if (d) { const lm = d.enrolment.map(r => r.month).sort().pop(); d.enrolment.filter(r => r.month === lm && Number(r.boys || 0) + Number(r.girls || 0) > 0).forEach(r => { if (!Object.keys(g).some(k => k.startsWith(r.class + '|'))) add(r.class, ''); }); }
     return Object.keys(g).sort((a, b) => CLASSES.indexOf(a.split('|')[0]) - CLASSES.indexOf(b.split('|')[0]) || a.localeCompare(b)).map(k => Object.assign({ key: k }, g[k]));
@@ -46,15 +47,55 @@ const TT = {
     const sub = SCHEME.timetableSubjects(sec.class, sec.group, sec.electives);
     const as = TT.get().assignments.filter(a => a.class === sec.class && (a.section || '') === sec.section);
     const out = sub.map(s => { const a = as.find(x => x.subject === s.subject);
-      return { subject: s.subject, scheme: s.periods, kind: s.kind, periods: a ? Number(a.periods) : s.periods, teacher_id: a ? a.teacher_id : '', combine: a ? a.combine || '' : '' }; });
+      return { subject: s.subject, scheme: s.periods, kind: s.kind, periods: a ? Number(a.periods) : s.periods, teacher_id: a ? a.teacher_id : '', combine: a ? a.combine || '' : '',
+        set: s.kind === 'elective' ? TT.eset(sec, s.subject) : 0 }; });
+    // electives taught at the same time to different students (e.g. boys Agriculture, girls Home Economics): one set of periods, several teachers (v4K)
+    out.forEach(r => { if (r.set) r.par = out.filter(x => x.set === r.set).length > 1 ? r.set : 0; });
     as.filter(a => !out.some(o => o.subject === a.subject)).forEach(a => out.push({ subject: a.subject, scheme: 0, kind: 'extra', periods: Number(a.periods), teacher_id: a.teacher_id, combine: a.combine || '' }));
     return out;
   },
+  /** period set of an offered elective: VI–VIII all electives share one set; IX–XII as many sets as each student takes (chosen by the school when more are offered) */
+  eset(sec, subj) { const ne = SCHEME.electiveCount(sec.class, sec.group) || 1, list = sec.electives || [], i = list.indexOf(subj); if (i < 0) return 0;
+    if (ne === 1) return 1; const m = sec.esets || {}; return Number(m[subj]) >= 1 && Number(m[subj]) <= ne ? Number(m[subj]) : (i % ne) + 1; },
+  /** scheme periods of a section, each elective set counted once */
+  schemeTotal(rows) { const seen = {}; return rows.reduce((a, r) => { if (r.par) { if (seen[r.par]) return a; seen[r.par] = 1; return a + Math.max(...rows.filter(x => x.par === r.par).map(x => x.scheme)); } return a + r.scheme; }, 0); },
+  plannedTotal(rows) { const seen = {}; return rows.reduce((a, r) => { if (r.par) { if (seen[r.par]) return a; seen[r.par] = 1; return a + Math.max(...rows.filter(x => x.par === r.par).map(x => x.periods || 0)); } return a + (r.periods || 0); }, 0); },
+  /* ---------- sections made before the register (v4K): "VI" saved without a section, the register has "VI-A" ---------- */
+  regSections(cls) { return typeof REG === 'undefined' ? [] : [...new Set(REG.students().filter(st => st.class === cls).map(st => st.section || ''))]; },
+  hasWork(v, cls, sec) { return v.assignments.some(a => a.class === cls && (a.section || '') === sec && (a.teacher_id || a.periods)) || v.grid.some(g => g.class === cls && (g.section || '') === sec); },
+  /** move everything of class cls from section `from` to section `to` (renaming a section) */
+  moveSection(cls, from, to) {
+    const v = TT.get(), fk = cls + '|' + from, tk = cls + '|' + to;
+    const has = a => v.assignments.some(x => x !== a && x.class === cls && (x.section || '') === to && x.subject === a.subject);
+    v.assignments = v.assignments.filter(a => !(a.class === cls && (a.section || '') === from && has(a)));
+    v.assignments.forEach(a => { if (a.class === cls && (a.section || '') === from) a.section = to; if (a.combine) a.combine = a.combine.split(',').map(x => x === fk ? tk : x).join(','); });
+    const taken = new Set(v.grid.filter(g => g.class === cls && (g.section || '') === to).map(g => g.day + '|' + g.period));
+    v.grid = v.grid.filter(g => !(g.class === cls && (g.section || '') === from && taken.has(g.day + '|' + g.period)));
+    v.grid.forEach(g => { if (g.class === cls && (g.section || '') === from) g.section = to; if (g.combine) g.combine = g.combine.split(',').map(x => x === fk ? tk : x).join(','); });
+    const sf = v.sections.find(x => x.class === cls && (x.section || '') === from), st = v.sections.find(x => x.class === cls && (x.section || '') === to);
+    if (sf && !st) sf.section = to; else if (sf) { if (!st.group) st.group = sf.group; if (!(st.electives || []).length) st.electives = sf.electives; v.sections = v.sections.filter(x => x !== sf); }
+    v._dirty = true; TT.set(v);
+  },
+  removeSection(cls, sec) { const v = TT.get();
+    v.assignments = v.assignments.filter(a => !(a.class === cls && (a.section || '') === sec)); v.grid = v.grid.filter(g => !(g.class === cls && (g.section || '') === sec));
+    v.sections = v.sections.filter(x => !(x.class === cls && (x.section || '') === sec)); v._dirty = true; TT.set(v); },
+  /** automatic merge where it is certain: lessons saved without a section, and the register has exactly one section of that class with no lessons of its own */
+  autoMerge() {
+    const v = TT.get(), done = [];
+    [...new Set(v.sections.filter(x => !(x.section || '')).map(x => x.class).concat(v.assignments.filter(a => !(a.section || '')).map(a => a.class)))].forEach(cls => {
+      const rs = TT.regSections(cls).filter(x => x); if (rs.length !== 1 || TT.regSections(cls).includes('')) return;
+      if (TT.hasWork(TT.get(), cls, rs[0])) return;
+      TT.moveSection(cls, '', rs[0]); done.push(cls + '-' + rs[0]); });
+    return done;
+  },
+  /** classes still holding lessons without a section while the register has several sections */
+  orphans() { const v = TT.get(); return [...new Set(v.sections.filter(x => !(x.section || '')).map(x => x.class))].filter(cls => { const rs = TT.regSections(cls); return rs.filter(x => x).length > 1 && !rs.includes(''); }); },
   /** periods actually placed in the grid per section+subject */
   placed() { const c = {}; TT.get().grid.forEach(g => { const k = g.class + '|' + (g.section || '') + '|' + g.subject; c[k] = (c[k] || 0) + 1; }); return c; },
   compliance(sec, rows, placed) {
-    const sch = rows.reduce((a, r) => a + r.scheme, 0); if (!sch) return null;
-    const got = rows.reduce((a, r) => a + Math.min(r.scheme, placed ? (placed[sec.key + '|' + r.subject] || 0) : r.teacher_id ? r.periods : 0), 0);
+    const sch = TT.schemeTotal(rows); if (!sch) return null;
+    const one = r => Math.min(r.scheme, placed ? (placed[sec.key + '|' + r.subject] || 0) : r.teacher_id ? r.periods : 0), seen = {};
+    const got = rows.reduce((a, r) => { if (r.par) { if (seen[r.par]) return a; seen[r.par] = 1; return a + Math.min(...rows.filter(x => x.par === r.par).map(one)); } return a + one(r); }, 0);
     return Math.round(got * 100 / sch);
   },
   /** period clock times from the Scheme of Studies (assembly 30 min, attendance 10, periods 35, recess 30 after the 5th) */
@@ -72,13 +113,20 @@ const TT = {
   draft() {
     const secs = TT.sections(), grid = {}, busy = {}, units = {};
     secs.forEach(sec => TT.rows(sec).forEach(r => { if (!r.periods) return;
+      if (r.par) { const k = 'P:' + sec.key + ':' + r.par; const u = units[k] = units[k] || { secs: [sec.key], subject: r.subject, teacher: '', periods: 0, kind: 'elective', combine: '', members: [] };
+        u.members.push({ subject: r.subject, teacher: r.teacher_id }); u.periods = Math.max(u.periods, r.periods); return; }
       const k = r.combine ? 'C:' + r.combine + ':' + r.subject : sec.key + '|' + r.subject;
       const u = units[k] = units[k] || { secs: [], subject: r.subject, teacher: r.teacher_id, periods: 0, kind: r.kind, combine: r.combine };
       u.secs.push(sec.key); u.periods = Math.max(u.periods, r.periods); if (!u.teacher) u.teacher = r.teacher_id; }));
-    const load = {}; Object.values(units).forEach(u => { if (u.teacher) load[u.teacher] = (load[u.teacher] || 0) + u.periods; });
-    const list = Object.values(units).sort((a, b) => (load[b.teacher] || 0) - (load[a.teacher] || 0) || b.periods - a.periods || b.secs.length - a.secs.length);
-    const free = (u, d, p) => u.secs.every(s => !grid[d + '|' + p + '|' + s]) && (!u.teacher || !busy[d + '|' + p + '|' + u.teacher]);
-    const put = (u, d, p) => { u.secs.forEach(s => { const [c, sc] = s.split('|'); grid[d + '|' + p + '|' + s] = { day: d, period: p, class: c, section: sc, subject: u.subject, teacher_id: u.teacher || '', combine: u.secs.length > 1 ? u.combine : '' }; }); if (u.teacher) busy[d + '|' + p + '|' + u.teacher] = 1; };
+    const tl = u => u.members ? u.members.map(m => m.teacher).filter(Boolean) : u.teacher ? [u.teacher] : [];
+    const load = {}; Object.values(units).forEach(u => tl(u).forEach(t => { load[t] = (load[t] || 0) + u.periods; }));
+    const top = u => Math.max(0, ...tl(u).map(t => load[t] || 0));
+    const list = Object.values(units).sort((a, b) => top(b) - top(a) || b.periods - a.periods || b.secs.length - a.secs.length);
+    const free = (u, d, p) => u.secs.every(s => !grid[d + '|' + p + '|' + s]) && tl(u).every(t => !busy[d + '|' + p + '|' + t]);
+    const put = (u, d, p) => { u.secs.forEach(s => { const [c, sc] = s.split('|');
+        grid[d + '|' + p + '|' + s] = u.members ? u.members.map(m => ({ day: d, period: p, class: c, section: sc, subject: m.subject, teacher_id: m.teacher || '', combine: '' }))
+          : { day: d, period: p, class: c, section: sc, subject: u.subject, teacher_id: u.teacher || '', combine: u.secs.length > 1 ? u.combine : '' }; });
+      tl(u).forEach(t => { busy[d + '|' + p + '|' + t] = 1; }); };
     const unplaced = [];
     list.forEach(u => {
       let need = u.periods; const perDay = {};
@@ -98,7 +146,7 @@ const TT = {
       }
       if (need) unplaced.push({ unit: u, left: need });
     });
-    return { grid: Object.values(grid), unplaced };
+    return { grid: [].concat(...Object.values(grid)), unplaced };
   },
   /** clash check: teacher in two places in one slot (combined lessons excepted) */
   clashes(grid) {
@@ -111,7 +159,7 @@ const TT = {
     const v = TT.get(); const secs = TT.sections();
     const assignments = []; secs.forEach(sec => TT.rows(sec).forEach(r => { if (r.periods || r.teacher_id) assignments.push({ class: sec.class, section: sec.section, subject: r.subject, teacher_id: r.teacher_id, teacher_name: TT.tname(r.teacher_id), periods: r.periods, combine: r.combine }); }));
     const pl = TT.placed(), cs = secs.map(sec => TT.compliance(sec, TT.rows(sec), v.grid.length ? pl : null)).filter(x => x != null);
-    queue('saveTimetable', { emis: S.emis, date: today(), compliance: cs.length ? Math.round(cs.reduce((a, b) => a + b, 0) / cs.length) : null, sections: secs.map(s => ({ class: s.class, section: s.section, group: s.group, electives: s.electives })), assignments, grid: v.grid }, label || 'Timetable');
+    queue('saveTimetable', { emis: S.emis, date: today(), compliance: cs.length ? Math.round(cs.reduce((a, b) => a + b, 0) / cs.length) : null, sections: secs.map(s => ({ class: s.class, section: s.section, group: s.group, electives: (s.electives || []).concat(Object.keys(s.esets || {}).length ? [{ set: s.esets }] : []) })), assignments, grid: v.grid }, label || 'Timetable');
     v._dirty = false; TT.set(v);
   }
 };
@@ -122,6 +170,7 @@ V.timetable = arg => `<div class="card noprint"><div class="db-sh rhead"><h3>Tim
   <p class="muted" id="ttnote"></p></div><div id="ttb"></div>`;
 BIND.timetable = arg => {
   let tab = (arg && arg.tab) || LS.get('tt_tab', 'assign'), secKey = LS.get('tt_sec_' + S.emis, '');
+  { const m = TT.autoMerge(); if (m.length) { TT.save('Timetable: sections joined with the register'); toast('Timetable joined with the register sections: ' + m.join(', ')); } }
   const draw = () => {
     document.querySelectorAll('#ttt button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
     const secs = TT.sections();
@@ -130,9 +179,22 @@ BIND.timetable = arg => {
     const gone = TT.get().assignments.filter(a => a.teacher_id && !TT.teachers().some(t => t.id === a.teacher_id));
     $('#ttnote').innerHTML = (TT.get()._dirty ? '<b>Changes not saved yet.</b> ' : '') + (gone.length ? `<span class="db-no">${gone.length} lesson${gone.length > 1 ? 's' : ''} of teachers who have left: to be reassigned.</span>` : '');
     ({ assign: drawAssign, grid: drawGrid, teachers: drawTeachers, results: drawResults })[tab](secs);
+    // lessons saved without a section while the register has several sections: ask once where they belong
+    const orf = TT.orphans(); if (orf.length && (tab === 'assign' || tab === 'grid')) $('#ttb').insertAdjacentHTML('afterbegin', orf.map(cls => `<div class="card"><div class="msg w">Lessons of Class ${esc(cls)} were saved without a section, but the register has sections ${esc(TT.regSections(cls).join(', '))}. Where do they belong?</div>
+      <div class="tbar">${TT.regSections(cls).map(sc => `<button class="btn alt" data-mv="${esc(cls)}|${esc(sc)}">Move to ${esc(cls)}-${esc(sc)}</button>`).join('')}<button class="btn warn" data-rm="${esc(cls)}">Remove them</button></div></div>`).join(''));
+    document.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const [c, sc] = b.dataset.mv.split('|'); if (TT.hasWork(TT.get(), c, sc) && !confirm(c + '-' + sc + ' already has lessons. Lessons already there are kept; the others are moved. Continue?')) return;
+      TT.moveSection(c, '', sc); TT.save('Timetable: section corrected'); toast('Moved to ' + c + '-' + sc); draw(); });
+    document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (!confirm('Remove the lessons of Class ' + b.dataset.rm + ' saved without a section?')) return; TT.removeSection(b.dataset.rm, ''); TT.save('Timetable: section removed'); draw(); });
   };
-  const chips = secs => `<div class="seg" id="tts">${secs.map(s => `<button data-k="${esc(s.key)}" class="${s.key === secKey ? 'on' : ''}">${esc(TT.label(s))}</button>`).join('')}<button data-k="+">+ Section</button></div>`;
-  const bindChips = () => document.querySelectorAll('#tts button').forEach(b => b.onclick = () => { if (b.dataset.k === '+') { $('#addsec').hidden = false; return; } secKey = b.dataset.k; LS.set('tt_sec_' + S.emis, secKey); draw(); });
+  const chips = secs => `<div class="seg" id="tts">${secs.map(s => `<button data-k="${esc(s.key)}" class="${s.key === secKey ? 'on' : ''}">${esc(TT.label(s))}</button>`).join('')}<button data-k="+">+ Section</button></div>
+    <p class="muted"><a href="#" id="tsren">Rename this section</a> · <a href="#" id="tsdel">Remove this section</a></p>`;
+  const bindChips = () => { document.querySelectorAll('#tts button').forEach(b => b.onclick = () => { if (b.dataset.k === '+') { $('#addsec').hidden = false; return; } secKey = b.dataset.k; LS.set('tt_sec_' + S.emis, secKey); draw(); });
+    const [c, sc] = secKey.split('|');
+    if ($('#tsren')) $('#tsren').onclick = e => { e.preventDefault(); const to = (prompt('New section name for Class ' + c + ' (e.g. A; leave empty for no section):', sc) || '').trim().toUpperCase();
+      if (to === sc || to.length > 3) return; if (TT.hasWork(TT.get(), c, to) && !confirm(c + (to ? '-' + to : '') + ' already has lessons. Keep those and move the rest?')) return;
+      TT.moveSection(c, sc, to); secKey = c + '|' + to; LS.set('tt_sec_' + S.emis, secKey); TT.save('Timetable: section renamed'); toast('Renamed'); draw(); };
+    if ($('#tsdel')) $('#tsdel').onclick = e => { e.preventDefault(); if (TT.regSections(c).includes(sc)) return toast('The register has students in ' + c + (sc ? '-' + sc : '') + '. A section with students cannot be removed.');
+      if (!confirm('Remove ' + c + (sc ? '-' + sc : '') + ' and its lessons from the timetable?')) return; TT.removeSection(c, sc); secKey = ''; TT.save('Timetable: section removed'); toast('Removed'); draw(); }; };
   const addSecForm = () => `<div id="addsec" ${TT.sections().length ? 'hidden' : ''}><div class="row"><div><label>Class</label><select id="asc">${opts(CLASSES, '', '—')}</select></div><div><label>Section (optional)</label><input id="ass" maxlength="3" placeholder="A"></div><div><label>&nbsp;</label><button class="btn alt" id="asb">Add</button></div></div></div>`;
   const bindAdd = () => { const b = $('#asb'); if (b) b.onclick = () => { const c = $('#asc').value, sc = $('#ass').value.trim().toUpperCase(); if (!c) return toast('Choose the class');
     const v = TT.get(); if (!v.sections.some(s => s.class === c && (s.section || '') === sc)) v.sections.push({ class: c, section: sc, group: '', electives: [] }); v._dirty = true; TT.set(v); secKey = c + '|' + sc; draw(); }; };
@@ -143,15 +205,16 @@ BIND.timetable = arg => {
     const f = SCHEME.forClass(sec.class), needGroup = !!(f && f.groups.length > 1 && !sec.group);   // IX–XII: no silent default; the section must choose its group
     const rows = TT.rows(sec), ne = SCHEME.electiveCount(sec.class, sec.group || (f && f.groups[0]));
     const g = f && !needGroup ? f.get(sec.group || f.groups[0]) : null;
-    const planned = rows.reduce((a, r) => a + (r.periods || 0), 0), sch = rows.reduce((a, r) => a + r.scheme, 0), comp = TT.compliance(sec, rows);
+    const planned = TT.plannedTotal(rows), sch = TT.schemeTotal(rows), comp = TT.compliance(sec, rows);
     const others = secs.filter(s => s.key !== sec.key);
     $('#ttb').innerHTML = `<div class="card">${chips(secs)}${addSecForm()}
       ${f && f.groups.length > 1 ? `<div class="row"><div><label>Subject group *</label><select id="tgrp">${opts(f.groups, sec.group, '— choose the subject group —')}</select></div></div>` : ''}
       ${needGroup ? `<p class="warn">Choose the subject group of Class ${esc(TT.label(sec))} first (${esc(f.groups.join(', '))}); its subjects follow the Scheme of Studies for that group.</p>` : ''}
-      ${ne && g && g.electives.length ? `<label>Elective subject${ne > 1 ? 's' : ''} taught (choose ${ne})</label><div class="chips" id="tel">${g.electives.map(e => `<button type="button" class="${sec.electives.includes(e) ? 'on' : ''}" data-v="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : ''}
+      ${ne && g && g.electives.length ? `<label>Elective subjects offered in this section <small class="muted">(each student takes ${ne}; several can be offered side by side, e.g. boys Agriculture, girls Home Economics)</small></label><div class="chips" id="tel">${g.electives.map(e => `<button type="button" class="${sec.electives.includes(e) ? 'on' : ''}" data-v="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+        ${ne > 1 && sec.electives.length > ne ? `<div class="row">${sec.electives.map(e => `<div><label>${esc(e)}: period set</label><select class="tes" data-e="${esc(e)}">${opts(Array.from({ length: ne }, (_, k) => [String(k + 1), 'Set ' + (k + 1)]), String(TT.eset(sec, e)))}</select></div>`).join('')}</div><p class="muted">Electives in the same set are taught at the same time to different students.</p>` : ''}` : ''}
       <p class="muted">Scheme of Studies: <b>${sch}</b> periods a week · planned <b>${planned}</b> of ${TT_SLOTS} slots${comp != null ? ` · teachers assigned for <b>${comp}%</b> of the scheme` : ''}${planned > TT_SLOTS ? ' · <span class="db-no">more periods than the week has</span>' : ''}</p></div>
       <div class="card"><div class="ttrows">${rows.map((r, k) => { const gone = r.teacher_id && !teachers.some(t => t.id === r.teacher_id);
-        return `<div class="ttr${r.periods < r.scheme ? ' short' : ''}" data-k="${k}"><div class="ttsub"><b>${esc(r.subject)}</b><span>scheme ${r.scheme || '–'}${r.kind === 'grade' ? ' · graded' : ''}</span></div>
+        return `<div class="ttr${r.periods < r.scheme ? ' short' : ''}" data-k="${k}"><div class="ttsub"><b>${esc(r.subject)}</b><span>scheme ${r.scheme || '–'}${r.kind === 'grade' ? ' · graded' : ''}${r.par ? ' · same periods as ' + esc(rows.filter(x => x.par === r.par && x !== r).map(x => x.subject).join(', ')) : ''}</span></div>
           <input class="ttper" type="number" min="0" max="45" inputmode="numeric" value="${r.periods}" title="Periods a week">
           <select class="ttt">${opts(teachers.map(t => [t.id, t.name + ' · ' + t.title + (t.kind === 'Community' ? ' (community)' : t.kind === 'Surplus' ? ' (surplus)' : '')]), r.teacher_id, gone ? '— left: reassign —' : '— not assigned —')}</select>
           <select class="ttc" title="Taught together with">${opts([['', 'Taught alone']].concat(others.map(o => [o.key, 'With ' + TT.label(o)])), (r.combine || '').split(',').find(x => x && x !== sec.key) || '')}</select></div>`; }).join('')}</div>
@@ -162,7 +225,8 @@ BIND.timetable = arg => {
       Object.assign(s, patch); v._dirty = true; TT.set(v); draw(); };
     if ($('#tgrp')) $('#tgrp').onchange = e => setSec({ group: e.target.value, electives: [] });
     if ($('#tel')) $('#tel').querySelectorAll('button').forEach(b => b.onclick = () => { const cur = sec.electives.slice(); const i = cur.indexOf(b.dataset.v);
-      if (i >= 0) cur.splice(i, 1); else { if (cur.length >= ne) return toast('Choose ' + ne + ' only'); cur.push(b.dataset.v); } setSec({ electives: cur }); });
+      if (i >= 0) cur.splice(i, 1); else { if (cur.length >= ne * 4) return toast('Up to ' + ne * 4 + ' electives can be offered'); cur.push(b.dataset.v); } setSec({ electives: cur }); });
+    document.querySelectorAll('.tes').forEach(x => x.onchange = () => { const m = Object.assign({}, sec.esets || {}); m[x.dataset.e] = Number(x.value); setSec({ esets: m }); });
     // edits go to the assignment list at once (saved with the button)
     const upd = (r, patch) => {
       const a = v.assignments.find(x => x.class === sec.class && (x.section || '') === sec.section && x.subject === r.subject);
@@ -190,16 +254,16 @@ BIND.timetable = arg => {
   /* ---- 2. weekly grid ---- */
   let pick = null;
   const drawGrid = secs => {
-    const sec = secs.find(s => s.key === secKey), v = TT.get(), cell = {}; v.grid.filter(g => g.class === sec.class && (g.section || '') === sec.section).forEach(g => { cell[g.day + '|' + g.period] = g; });
+    const sec = secs.find(s => s.key === secKey), v = TT.get(), cell = {}, cellAll = {}; v.grid.filter(g => g.class === sec.class && (g.section || '') === sec.section).forEach(g => { const k = g.day + '|' + g.period; if (!cell[k]) cell[k] = g; (cellAll[k] = cellAll[k] || []).push(g); });
     const bad = TT.clashes(v.grid), rows = TT.rows(sec), placed = TT.placed(), comp = TT.compliance(sec, rows, placed), times = TT.times('Mon');
-    const left = rows.filter(r => r.periods > (placed[sec.key + '|' + r.subject] || 0)).map(r => `${esc(TT.short(r.subject))} ${r.periods - (placed[sec.key + '|' + r.subject] || 0)}`);
+    const left = rows.filter(r => r.periods > (placed[sec.key + '|' + r.subject] || 0)).map(r => `${esc(TT.short(r.subject))} ${r.periods - (placed[sec.key + '|' + r.subject] || 0)}`);   // each elective of a set is shown, as each must be placed
     $('#ttb').innerHTML = `<div class="card">${chips(secs)}${addSecForm()}
       <p class="muted">${v.grid.length ? `Placed <b>${Object.keys(cell).length}</b> of ${TT_SLOTS} periods${comp != null ? ` · Scheme of Studies followed <b>${comp}%</b>` : ''}${left.length ? ` · still to place: ${left.join(', ')}` : ''}` : 'No timetable yet. Draft one from the subjects and teachers, then adjust.'}<br>Tap a period, then another to swap them. Tap the same period twice to change or clear it.</p>
       <div class="tbar"><button class="btn alt" id="tdr">${v.grid.length ? 'Draft again from assignments' : 'Draft timetable'}</button><button class="btn" id="tgs">Save timetable</button></div></div>
       <div class="card"><div class="rwrap"><table class="ttg"><thead><tr><th></th>${TTD.map(d => `<th>${d}</th>`).join('')}</tr></thead><tbody>
       ${[1, 2, 3, 4, 5, 6, 7, 8].map(p => `${p === 6 ? `<tr class="rec"><td colspan="7">Recess</td></tr>` : ''}<tr><th>${p}<small>${times[p - 1] || ''}</small></th>${TTD.map(d => { if (p > TTP[d]) return '<td class="na"></td>';
-        const g = cell[d + '|' + p], cl = g && g.teacher_id && bad.has(d + '|' + p + '|' + g.teacher_id), on = pick === d + '|' + p;
-        return `<td class="tc${g ? '' : ' empty'}${cl ? ' clash' : ''}${on ? ' pick' : ''}${g && g.combine ? ' comb' : ''}" data-s="${d}|${p}">${g ? `<b>${esc(TT.short(g.subject))}</b><small>${esc(TT.initials(TT.tname(g.teacher_id)) || '—')}${g.combine ? ' · ' + esc(g.combine.split(',').filter(x => x !== sec.key).map(TT.keyLabel).join('+')) : ''}</small>` : ''}</td>`; }).join('')}</tr>`).join('')}
+        const g = cell[d + '|' + p], all = cellAll[d + '|' + p] || [], cl = all.some(x => x.teacher_id && bad.has(d + '|' + p + '|' + x.teacher_id)), on = pick === d + '|' + p;
+        return `<td class="tc${g ? '' : ' empty'}${cl ? ' clash' : ''}${on ? ' pick' : ''}${g && g.combine ? ' comb' : ''}" data-s="${d}|${p}">${g ? `<b>${esc(all.map(x => TT.short(x.subject)).join(' / '))}</b><small>${esc(all.map(x => TT.initials(TT.tname(x.teacher_id)) || '—').join(' / '))}${g.combine ? ' · ' + esc(g.combine.split(',').filter(x => x !== sec.key).map(TT.keyLabel).join('+')) : ''}</small>` : ''}</td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div><div id="tced"></div></div>`;
     bindChips(); bindAdd();
     $('#tdr').onclick = () => { if (v.grid.length && !confirm('Replace the whole timetable with a new draft?')) return; const r = TT.draft(); v.grid = r.grid; v._dirty = true; TT.set(v);
@@ -215,11 +279,12 @@ BIND.timetable = arg => {
   const sectionsOf = g => g && g.combine ? g.combine.split(',') : null;
   const swap = (sec, a, b) => {
     const v = TT.get(); const [da, pa] = a.split('|'), [db, pb] = b.split('|');
-    const find = (k, d, p) => v.grid.find(g => g.class + '|' + (g.section || '') === k && g.day === d && String(g.period) === String(p));
+    const findAll = (k, d, p) => v.grid.filter(g => g.class + '|' + (g.section || '') === k && g.day === d && String(g.period) === String(p));
+    const find = (k, d, p) => findAll(k, d, p)[0];
     const ga = find(sec.key, da, pa), gb = find(sec.key, db, pb);
     const keys = new Set([sec.key].concat(sectionsOf(ga) || [], sectionsOf(gb) || []));     // combined lessons move in every class of the combination
     const moves = [];
-    keys.forEach(k => { const x = find(k, da, pa), y = find(k, db, pb); if (x) moves.push([x, db, pb]); if (y) moves.push([y, da, pa]); });
+    keys.forEach(k => { findAll(k, da, pa).forEach(x => moves.push([x, db, pb])); findAll(k, db, pb).forEach(y => moves.push([y, da, pa])); });   // parallel electives move together
     const before = JSON.stringify(v.grid);
     moves.forEach(([g, d, p]) => { g.day = d; g.period = Number(p); });
     if (TT.clashes(v.grid).size > TT.clashes(JSON.parse(before)).size) { v.grid = JSON.parse(before); TT.set(v); return toast('That move puts a teacher in two classes at once.'); }
@@ -228,8 +293,9 @@ BIND.timetable = arg => {
   const editCell = (sec, s) => {
     const [d, p] = s.split('|'), v = TT.get(), rows = TT.rows(sec).filter(r => r.periods), cur = v.grid.find(g => g.class === sec.class && (g.section || '') === sec.section && g.day === d && String(g.period) === p);
     $('#tced').innerHTML = `<div class="tced"><b>${d}, period ${p}</b><select id="tcs">${opts(rows.map(r => [r.subject, r.subject + (r.teacher_id ? ' · ' + TT.tname(r.teacher_id) : '')]), cur ? cur.subject : '', '— free period —')}</select><button class="btn" id="tcok">Set</button></div>`;
-    $('#tcok').onclick = () => { const subj = $('#tcs').value; v.grid = v.grid.filter(g => g !== cur);
-      if (subj) { const r = rows.find(x => x.subject === subj); v.grid.push({ day: d, period: Number(p), class: sec.class, section: sec.section, subject: subj, teacher_id: r.teacher_id || '', combine: '' }); }
+    $('#tcok').onclick = () => { const subj = $('#tcs').value; v.grid = v.grid.filter(g => !(g.class === sec.class && (g.section || '') === sec.section && g.day === d && String(g.period) === p));
+      if (subj) { const r = rows.find(x => x.subject === subj), set = r.par ? rows.filter(x => x.par === r.par) : [r];   // an elective of a set brings the others of its set
+        set.forEach(x => v.grid.push({ day: d, period: Number(p), class: sec.class, section: sec.section, subject: x.subject, teacher_id: x.teacher_id || '', combine: '' })); }
       v._dirty = true; TT.set(v); draw(); };
   };
 
@@ -283,7 +349,7 @@ V.ttprint = arg => {
     ${[1, 2, 3, 4, 5, 6, 7, 8].map(p => `${p === 6 ? `<tr class="rec"><td colspan="7">Recess</td></tr>` : ''}<tr><th>${p}<small>${times[p - 1]}</small></th>${TTD.map(d => p > TTP[d] ? '<td class="na"></td>' : `<td class="tc">${at(d, p) || ''}</td>`).join('')}</tr>`).join('')}</tbody></table></section>`;
   const blocks = arg.kind === 'teachers'
     ? TT.teachers().filter(t => v.grid.some(g => g.teacher_id === t.id)).map(t => table(t.name + ' (' + t.title + ')', (d, p) => [...new Set(v.grid.filter(g => g.teacher_id === t.id && g.day === d && Number(g.period) === p).map(g => TT.label(g) + ' ' + TT.short(g.subject)))].join(' + ')))
-    : TT.sections().map(sec => table('Class ' + TT.label(sec), (d, p) => { const g = v.grid.find(x => x.class === sec.class && (x.section || '') === sec.section && x.day === d && Number(x.period) === p); return g ? `<b>${esc(TT.short(g.subject))}</b><small>${esc(TT.tname(g.teacher_id))}</small>` : ''; }));
+    : TT.sections().map(sec => table('Class ' + TT.label(sec), (d, p) => { const gs = v.grid.filter(x => x.class === sec.class && (x.section || '') === sec.section && x.day === d && Number(x.period) === p); return gs.length ? `<b>${esc(gs.map(g => TT.short(g.subject)).join(' / '))}</b><small>${esc(gs.map(g => TT.tname(g.teacher_id)).join(' / '))}</small>` : ''; }));
   return `<div class="card noprint"><button class="btn" onclick="window.print()">Print</button> <span class="muted">${arg.kind === 'teachers' ? 'Each teacher\'s timetable' : 'Each class timetable'}, A4 landscape</span></div><div class="ttprint">${blocks.join('') || '<p class="muted">No timetable yet.</p>'}</div>`;
 };
 BIND.ttprint = () => { };

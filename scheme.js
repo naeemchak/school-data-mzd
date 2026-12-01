@@ -76,7 +76,7 @@ const SCHEME = (() => {
     const f = forClass(cls); if (!f) return [];
     const g = f.get(group || f.groups[0]), pb = P[band(cls)] || {};
     const out = g.fixed.map(([s]) => ({ subject: s, periods: pb[s] || 0, kind: 'core' }));
-    (electives || []).forEach(s => out.push({ subject: s, periods: pb['*elective'] || 0, kind: 'elective' }));
+    (electives || []).filter(s => typeof s === 'string').forEach(s => out.push({ subject: s, periods: pb['*elective'] || 0, kind: 'elective' }));
     g.grades.forEach(s => out.push({ subject: s, periods: pb[s] || 0, kind: 'grade' }));
     if (['IX', 'X'].includes(cls) && (group || f.groups[0]) === 'Science') { const c = out.find(x => x.subject === 'Computer Education & IT'); if (c) { c.periods = 0; c.alt = 'Biology'; } }
     // Science / Computer in IX-X are alternatives: students take one; both are listed so each section can drop the one it does not teach

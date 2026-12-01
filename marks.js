@@ -21,7 +21,7 @@ const MK = {
   setCtx(c) { LS.set('mk_ctx_' + S.emis, c); },
   key(c) { return [c.exam, c.class, c.section || '', c.group || ''].join('|'); },
   data(c) { return LS.get('mk_' + S.emis + '|' + MK.key(c), null); },
-  saveData(c, d) { try { LS.set('mk_' + S.emis + '|' + MK.key(c), d); } catch (e) { toast('Phone storage is full; marks are still sent'); } },
+  saveData(c, d) { LS.set('mk_' + S.emis + '|' + MK.key(c), d); },
   async load(c) {
     let d = MK.data(c);
     if (navigator.onLine) { try { const j = await api('getMarks', { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '' }); if (j.ok) {

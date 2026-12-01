@@ -2,11 +2,52 @@
    Everything entered is saved on the phone first (outbox) and sent when internet is available. */
 'use strict';
 
-/* ---------------- storage ---------------- */
+/* ---------------- storage (v4K) ----------------
+   Small items (login, settings, entries waiting to be sent) stay in localStorage, whose 5 MB per website cannot be raised.
+   Heavy offline copies (institutions, registers, timetables, marks, reports, dashboards) live in IndexedDB, whose allowance
+   is set by the browser from the phone's disk (iOS 17+: up to about 60% of the disk). They are mirrored in memory as JSON text,
+   so reading them stays instant and every read returns a fresh copy, as before. */
+const BIG = k => /^(inst_|mk_|mkx_|rep_|dash_|impl_|reports_list)/.test(k) && !/^mk_ctx_/.test(k);
+const STORE = {
+  mem: {}, db: null, ok: false, MAXI: 40,
+  open() { return new Promise(res => { try { const r = indexedDB.open('sds', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null); } catch (e) { res(null); } }); },
+  tx(mode, fn) { return new Promise(res => { try { const t = STORE.db.transaction('kv', mode), st = t.objectStore('kv'); const out = fn(st); t.oncomplete = () => res(out && out.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } }); },
+  async init() {
+    STORE.db = typeof indexedDB !== 'undefined' ? await Promise.race([STORE.open(), new Promise(r => setTimeout(() => r(null), 4000))]) : null;
+    STORE.ok = !!STORE.db;
+    if (!STORE.ok) return;
+    await new Promise(res => { try { const t = STORE.db.transaction('kv', 'readonly'), cur = t.objectStore('kv').openCursor();
+      cur.onsuccess = () => { const c = cur.result; if (c) { STORE.mem[c.key] = c.value; c.continue(); } else res(); }; cur.onerror = () => res(); } catch (e) { res(); } });
+    // one-time move of heavy items from localStorage (older versions kept everything there)
+    const moved = [];
+    try { for (let i = 0; i < localStorage.length; i++) { const lk = localStorage.key(i); if (lk && lk.startsWith('sds_') && BIG(lk.slice(4))) moved.push(lk); } } catch (e) { }
+    for (const lk of moved) { const v = localStorage.getItem(lk), k = lk.slice(4); if (v != null && !(k in STORE.mem)) { STORE.mem[k] = v; await STORE.tx('readwrite', st => st.put(v, k)); } }
+    moved.forEach(lk => { try { localStorage.removeItem(lk); } catch (e) { } });
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()); } catch (e) { }
+  },
+  touch(k) { if (!/^inst_/.test(k)) return; const u = LS.get('lru', {}); u[k] = Date.now(); const keys = Object.keys(u).sort((a, b) => u[b] - u[a]);
+    keys.slice(STORE.MAXI).forEach(x => { if (x !== 'inst_' + S.emis && x !== 'inst_' + (S.user && S.user.scope)) { delete u[x]; LS.del(x); } }); LS.set('lru', u); },
+  /** heavy copies to clear first when space runs short (never the entries waiting to be sent) */
+  freeLocal() { const ks = []; try { for (let i = 0; i < localStorage.length; i++) { const lk = localStorage.key(i); if (lk && lk.startsWith('sds_') && BIG(lk.slice(4))) ks.push(lk); } } catch (e) { }
+    ks.forEach(lk => { try { localStorage.removeItem(lk); } catch (e) { } }); return ks.length; },
+  async usage() { try { const e = await navigator.storage.estimate(); return e; } catch (e) { return null; } },
+  async clearCopies() { const keep = ['inst_' + S.emis, 'inst_' + (S.user && S.user.scope)];
+    for (const k of Object.keys(STORE.mem)) if (keep.indexOf(k) < 0) LS.del(k); STORE.freeLocal(); LS.set('lru', {}); }
+};
 const LS = {
-  get(k, d) { try { const v = localStorage.getItem('sds_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem('sds_' + k, JSON.stringify(v)); } catch (e) { toast('Phone storage full'); } },
-  del(k) { try { localStorage.removeItem('sds_' + k); } catch (e) { } }
+  get(k, d) {
+    if (BIG(k) && STORE.ok) { const v = STORE.mem[k]; try { return v != null ? JSON.parse(v) : d; } catch (e) { return d; } }
+    try { const v = localStorage.getItem('sds_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  /** returns true when stored */
+  set(k, v) {
+    const txt = JSON.stringify(v);
+    if (BIG(k) && STORE.ok) { STORE.mem[k] = txt; STORE.tx('readwrite', st => st.put(txt, k)); STORE.touch(k); return true; }
+    try { localStorage.setItem('sds_' + k, txt); return true; } catch (e) {
+      // space short: clear heavy copies (never the entries waiting to be sent) and try once more
+      STORE.freeLocal(); { try { localStorage.setItem('sds_' + k, txt); toast('The app\'s offline space was full: old copies of schools were cleared.'); return true; } catch (e2) { } }
+      if (!BIG(k)) toast('The app\'s offline space is full (not the phone\'s storage). Settings → Clear offline copies.');
+      return false; } },
+  del(k) { if (BIG(k)) { delete STORE.mem[k]; if (STORE.ok) STORE.tx('readwrite', st => st.delete(k)); } try { localStorage.removeItem('sds_' + k); } catch (e) { } }
 };
 const S = { operator: LS.get('operator', ''), token: LS.get('token'), user: LS.get('user'), boot: LS.get('boot'), emis: LS.get('emis'), view: 'home', arg: null, stack: [] };
 
@@ -71,10 +112,15 @@ async function api(action, payload) {
   if (j.auth) { signOut(true); throw new Error(j.error); }
   return j;
 }
-const outbox = () => LS.get('outbox', []);
+const outbox = () => LS.get('outbox', []).concat((S.unsaved || []).filter(u => !LS.get('outbox', []).some(o => o.client_id === u.client_id)));
 function queue(action, payload, label) {
   if (role() === 'VIEWER' && action !== 'changePin') { toast('View-only access: nothing can be changed from this login'); return; }
-  const ob = outbox(); ob.push({ client_id: uid(), action, payload, label, ts: new Date().toISOString() }); LS.set('outbox', ob);
+  const item = { client_id: uid(), action, payload, label, ts: new Date().toISOString() };
+  const ob = outbox(); ob.push(item);
+  if (!LS.set('outbox', ob)) {   // could not be kept on the phone: send it now if online, and say so plainly
+    if (navigator.onLine) { S.unsaved = (S.unsaved || []).concat(item); toast('Sending now (could not be kept on the phone). Keep the app open until it shows "Up to date".'); sync(); }
+    else alert('NOT SAVED: the app\'s offline space is full and there is no internet. Go to Settings → Clear offline copies, then enter it again.');
+    return; }
   toast(navigator.onLine ? 'Saved. Sending…' : 'Saved on phone. Will be sent when internet is available.');
   showSync(); sync();
 }
@@ -96,7 +142,7 @@ async function sync() {
       if (!x.ok) { const it = ob.find(o => o.client_id === x.client_id); errs.push({ label: it ? it.label : '', error: x.error, ts: new Date().toISOString() }); }
     });
     S.busy = busy ? Date.now() : 0;
-    LS.set('outbox', outbox().filter(o => !done[o.client_id]));
+    { const rest = outbox().filter(o => !done[o.client_id]); S.unsaved = LS.set('outbox', rest) ? [] : (S.unsaved || []).filter(o => !done[o.client_id]); }
     if (Object.keys(done).length) { S.dashStale = true; if (typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); }   // figures change after a save
     LS.set('errors', errs);
     if (j.results.some(x => !x.ok)) toast('Some entries were not accepted. See Home.');
@@ -543,7 +589,7 @@ V.emp = arg => {
   return `<div class="card" id="ef"><h2>${isNew ? 'First-time entry' : esc(e.name)}</h2>
   ${isNew ? '<p class="muted">Made once in an employee’s career. After this, on transfer the record moves with the employee; nothing is typed again.</p>' : ''}
   ${!isNew && (e.missing || []).length ? `<div class="msg w"><b>Still missing (${e.missing.length}):</b><ul class="miss">${e.missing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${arg.review ? 'This record cannot be approved until it is complete. Return it with remarks, or complete it here and save.' : 'The record will be verified by the officer once these are filled. Copies of service orders (posting, promotion, transfer) are kept in the service book, held by the AEO, the DDEO or the institution, or by the employee for gazetted staff.'}</div>` : ''}
-  ${!isNew ? `<button class="btn alt" type="button" id="esst">Service statement (PDF)</button>` : ''}
+  ${!isNew ? `<button class="btn alt" type="button" id="esst">Service statement (PDF)</button>${typeof AGF !== 'undefined' && AGF.can() && e.cnic ? ` <button class="btn alt" type="button" onclick="go('agforms',{cnic:'${esc(e.cnic)}'})">AG forms (FO-1, FO-2, FO-3)</button>` : ''}` : ''}
   <h3>Identity</h3>
   <label>CNIC *</label><input name="cnic" value="${esc(e.cnic)}" ${isNew ? '' : 'readonly'} inputmode="numeric" placeholder="12345-1234567-1">
   <div class="row"><div><label>Personnel No. *</label><input name="personnel_no" id="pno" value="${esc(e.personnel_no === 'Not allotted' ? '' : e.personnel_no)}" ${e.personnel_no === 'Not allotted' ? 'disabled' : ''}>
@@ -1162,9 +1208,16 @@ V.settings = () => {
   <label>Person entering data on this phone</label><input id="op" value="${esc(S.operator)}"><button class="btn alt" onclick="if($('#op').value.trim().length>2){S.operator=$('#op').value.trim();LS.set('operator',S.operator);toast('Saved')}">Save name</button>
   <button class="btn alt" onclick="sync();refreshInst();refreshBoot();toast('Refreshing')">Refresh now</button>
   <button class="btn warn" onclick="signOut()">Sign out</button>
-  <button class="btn alt" onclick="go('about')">About this app</button></div>`;
+  <button class="btn alt" onclick="go('about')">About this app</button></div>
+  <div class="card"><h2>Offline copies</h2><p class="muted" id="stu">Checking space…</p>
+  <p class="muted">Copies of schools, registers, marks and reports kept for working without internet. Clearing them deletes nothing on the server; they come back when opened again.</p>
+  <button class="btn alt" id="stc">Clear offline copies</button></div>`;
 };
 BIND.settings = () => {
+  (async () => { const u = await STORE.usage(), el = $('#stu'); if (!el) return; const mb = x => (x / 1048576).toFixed(1) + ' MB';
+    el.textContent = (STORE.ok ? 'Large storage in use' : 'Basic storage only (this browser does not allow more)') + (u ? `: ${mb(u.usage || 0)} used of ${u.quota > 1e10 ? 'more than 10 GB' : mb(u.quota || 0)} available to the app.` : '.'); })();
+  $('#stc').onclick = async () => { if (outbox().length) return toast('First let the waiting entries be sent (' + outbox().length + ').');
+    if (!confirm('Clear the offline copies on this phone? Nothing is deleted on the server.')) return; await STORE.clearCopies(); toast('Offline copies cleared'); refreshInst(true); render(); };
   if ($('#hs')) $('#hs').onclick = () => {
     const f = formData($('#hf')); Object.keys(f).forEach(k => { if (!String(f[k]).trim()) delete f[k]; }); f.emis = S.emis;
     for (const k of ['head_mobile', 'focal_mobile']) if (f[k] && !/^0\d{10}$/.test(f[k].replace(/\D/g, ''))) return toast('Mobile numbers should be 11 digits starting with 0');
@@ -1590,5 +1643,4 @@ window.decide = decision => {
 };
 
 /* ---------------- start ---------------- */
-render();
-if (S.token) { refreshBoot(); refreshInst(true); sync(); }
+STORE.init().then(() => { render(); if (S.token) { refreshBoot(); refreshInst(true); sync(); } });
