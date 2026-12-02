@@ -367,7 +367,11 @@ V.staff = () => {
     <div class="sub">${outOfTitle(e) ? esc(e.own_designation) + ' <span class="badge w">' + (e.placement === 'Current charge basis' ? 'current charge' : e.placement === 'Officiating basis' ? 'officiating' : BASES.includes(e.placement) ? 'against' : 'basis not stated') + ': ' + esc(e.designation) + ' post</span>' : esc(e.designation)} · BPS ${esc(e.post_bps)}${e.personal_bps && e.personal_bps !== e.post_bps ? ' (personal ' + esc(e.personal_bps) + ')' : ''} · ${esc(e.service_status)}
     ${e.charge_type ? '<br><span class="badge">' + esc(e.charge_type) + ': ' + esc(e.charge_designation) + '</span>' : ''}
     ${e.attached_here ? '<br><span class="badge w">Surplus · attached here from ' + esc(e.emis) + '</span>' : e.attached_to ? '<br><span class="badge w">Surplus · attached to ' + esc(e.attached_to) + '</span>' : e.surplus ? '<br><span class="badge w">' + esc(e.surplus) + (e.salary_source ? ' · salary: ' + esc(e.salary_source) : '') + '</span>' : ''}</div></div>
-    ${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${verLabel(e)}</span></div>`).join('');
+    ${e.dep_pending ? `<span class="badge w">${esc(e.dep_pending)}: awaiting DEO</span>` : ''}${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${verLabel(e)}</span></div>`).join('');
+  // reaching 60 within 3 months: retirement on the 60th birthday is applied by the app (v4K.1)
+  const d60 = e => { if (!/^\d{4}-\d{2}-\d{2}$/.test(e.dob || '')) return ''; return (Number(e.dob.slice(0, 4)) + 60) + e.dob.slice(4); };
+  const lim = (() => { const x = new Date(); x.setMonth(x.getMonth() + 3); return x.toISOString().slice(0, 10); })();
+  const soon = d.employees.filter(e => e.beyond60 !== 'Yes' && d60(e) && d60(e) >= today() && d60(e) <= lim).sort((a, b) => d60(a) < d60(b) ? -1 : 1);
   // requests from other institutions for this institution's staff: confirm relieving or reject
   const out = (d.transfersOut || []).filter(t => t.status === 'Awaiting outgoing institution').map(t =>
     `<div class="it"><div class="grow"><b>${esc(t.name)}</b> · ${esc(t.designation)}<div class="sub">Requested by ${esc(t.to_name)} · order ${esc(t.order_no)}${t.order_date ? ' dt ' + esc(dmy(t.order_date)) : ''} · joined there ${esc(dmy(t.joined_on))}</div>
@@ -381,6 +385,7 @@ V.staff = () => {
   <button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button>
   <button class="btn alt" onclick="go('receive')">Receive transferred employee</button>
   ${pend.length ? `<div class="msg w">${pend.length} staff entr${pend.length > 1 ? 'ies' : 'y'} waiting to be sent.</div>` : ''}
+  ${soon.length ? `<div class="msg">Retiring on reaching 60 in the next 3 months: ${soon.map(e => `<b>${esc(e.name)}</b> (${esc(dmy(d60(e)))})`).join(', ')}. The post becomes vacant on that date by itself; prepare the pension and LPR papers in time.</div>` : ''}
   ${d.employees.some(e => (e.missing || []).length) ? `<div class="msg w">${d.employees.filter(e => (e.missing || []).length).length} staff record${d.employees.filter(e => (e.missing || []).length).length > 1 ? 's have' : ' has'} details missing. Officers can verify a record only when it is complete. <a href="#" onclick="go('missing');return false">See what is missing</a></div>` : ''}
   <div class="list">${list || '<p class="muted">No employee on the register yet. Use “First-time entry” for each employee who is not yet in the database.</p>'}</div></div>
   <div class="card"><div class="db-sh rhead"><h3>Staff not on posts (${(d.community || []).length})</h3><span class="rbtn"><button class="btn alt" onclick="go('ct',{})">+ Add</button></span></div>
@@ -625,7 +630,8 @@ V.emp = arg => {
   <div id="histbox">${isNew ? histEditor([], []) : `<p class="muted">${navigator.onLine ? 'Loading service history…' : 'Service history can be viewed and edited when online.'}</p>`}</div>
   ${arg.review ? `<div class="decide"><button class="btn" id="es">Save changes</button><button class="btn" style="background:var(--ok)" onclick="decide('approve')">Approve record</button><button class="btn warn" onclick="decide('return')">Return with remarks</button></div>`
     : `<button class="btn full" id="es">${isNew ? 'Save employee' : 'Save changes'}</button>
-  ${isNew ? '' : `<button class="btn warn" onclick="go('depart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">Record retirement / death / leaving district</button>`}`}
+  ${isNew ? '' : e.dep_pending ? `<div class="msg w">Leaving service reported (${esc(e.dep_pending)}): waiting for the DEO office. The employee stays on the post until then.</div>`
+    : role() === 'VIEWER' ? '' : `<button class="btn warn" onclick="go('depart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">${DEO_ROLE() ? 'Record retirement / death / leaving service' : 'Report death / resignation / leaving the district'}</button>`}`}
   ${!isNew && e.cnic && e.post_id && !e.attached_to && !e.attached_here && role() !== 'VIEWER' && e.emis === S.emis ? `<details class="fixbox" id="atfix"><summary><b>Attached here, not on our post?</b></summary>
     <p class="muted">If this person holds a post at another institution and draws his salary there, but works here under an attachment order, the record is moved to that post and shown here as attached. This post becomes vacant again. The DEO office approves.</p>
     ${ATTF.fields()}<label>Remarks</label><input name="att_remark"><button type="button" class="btn alt" onclick="ATTF.send('${esc(e.cnic)}','${esc(e.name)}')">Send to the DEO</button></details>` : ''}
@@ -814,19 +820,27 @@ BIND.emp = async arg => {
   };
 };
 
-V.depart = arg => `<div class="card" id="df"><h2>${esc(arg.name)} is leaving</h2>
-  <label>Reason</label><select name="reason">${opts(['Retired', 'Died', 'Resigned', 'Transferred outside District Muzaffarabad', 'Transferred to another department',
-    'Removed / terminated / term expired'])}</select>
-  <label>Effective date</label><input type="date" name="date" value="${today()}">
-  <label>Order No. and date</label><input name="order_no"><label>Remarks</label><input name="remark">
+/* leaving service (v4K.1): retirement only by the DEO office; reaching 60 is applied by the app; other departures are reports approved by the DEO office */
+const DEO_ROLE = () => ['DEO_OFFICE', 'ADMIN'].includes(role());
+V.depart = arg => {
+  const deo = DEO_ROLE(), reasons = (deo ? ['Voluntary retirement', 'Retired on superannuation'] : []).concat(['Died', 'Resigned', 'Transferred outside District Muzaffarabad', 'Transferred to another department', 'Removed / terminated / term expired']);
+  return `<div class="card" id="df"><h2>${esc(arg.name)}: ${deo ? 'leaving service' : 'report leaving service'}</h2>
+  ${deo ? '' : '<div class="msg w">This goes to the District Education Office. The employee stays on the post until the DEO office approves. Retirement is recorded only by the DEO office; retirement on reaching 60 is applied by the app itself from the date of birth.</div>'}
+  <label>Reason *</label><select name="reason">${opts(reasons)}</select>
+  <label>Effective date *</label><input type="date" name="date" value="${today()}">
+  <label>Order No. and date <small class="muted">(required, except for death)</small></label><input name="order_no"><label>Remarks</label><input name="remark">
   <p class="muted">For a transfer within the district, nothing is needed here: the receiving head brings the record across.</p>
-  <button class="btn warn full" id="ds">Confirm</button></div>`;
+  <button class="btn warn full" id="ds">${deo ? 'Confirm' : 'Send to the DEO office'}</button></div>`;
+};
 BIND.depart = arg => {
   $('#ds').onclick = () => {
     const f = formData($('#df')); f.cnic = arg.cnic;
-    queue('recordDeparture', f, 'Departure: ' + arg.name);
-    const d = D(); d.employees = d.employees.filter(x => x.cnic !== arg.cnic); saveD(d);
-    S.stack.pop(); back();
+    if (!f.date) return toast('Give the effective date');
+    if (!f.order_no.trim() && !/Died|superannuation/.test(f.reason)) return toast('Give the order No. and date');
+    queue('recordDeparture', f, (DEO_ROLE() ? 'Departure: ' : 'Departure reported: ') + arg.name);
+    const d = D();
+    if (DEO_ROLE()) d.employees = d.employees.filter(x => x.cnic !== arg.cnic); else { const x = d.employees.find(y => y.cnic === arg.cnic); if (x) x.dep_pending = f.reason; }
+    saveD(d); S.stack.pop(); back();
   };
 };
 
@@ -1458,7 +1472,14 @@ window.openStaff = async k => { const e = S.searchFound[k]; if (e.record_state =
 V.empleft = arg => { const e = (S.searchFound || [])[arg.k]; if (!e) return '<div class="card"><p class="muted">Search again.</p></div>';
   return `<div class="card"><h2>${esc(e.name)}</h2><div class="msg w">This record is marked as <b>${esc(e.duty_status || 'left')}</b>. It is kept for the record and cannot be entered again. If the person still serves, ask the DEO office to correct the record.</div>
     <div class="kv2"><b>Father's name</b><span>${esc(e.father_name || '–')}</span><b>CNIC</b><span>${esc(e.cnic)}</span><b>Personnel No.</b><span>${esc(e.personnel_no || '–')}</span>
-    <b>Title</b><span>${esc(e.own_designation || e.designation || '–')}</span><b>Last station</b><span>${esc(e.station || e.emis)}</span></div></div>`; };
+    <b>Title</b><span>${esc(e.own_designation || e.designation || '–')}</span><b>Last station</b><span>${esc(e.station || e.emis)}</span></div></div>
+    ${DEO_ROLE() ? `<form class="card" id="rinf"><h3>Reinstate (removed by mistake)</h3><p class="muted">The record returns to its institution and post; the departure is kept, marked "Reversed".</p>
+      <label>Correct date of birth (if the date of birth was wrong)</label><input type="date" name="dob">
+      <label class="chk"><input type="checkbox" name="beyond60" value="Yes"> Serves beyond 60 by order (re-employment / court order)</label>
+      <label>Reason and order, if any *</label><input name="remark"><button class="btn">Reinstate</button></form>` : ''}`; };
+BIND.empleft = arg => { const e = (S.searchFound || [])[arg.k]; if (!e || !$('#rinf')) return;
+  $('#rinf').onsubmit = ev => { ev.preventDefault(); const f = formData($('#rinf')); if (!f.remark.trim()) return toast('Give the reason');
+    queue('reinstateEmployee', { cnic: e.cnic, remark: f.remark, dob: f.dob, beyond60: $('#rinf [name=beyond60]').checked ? 'Yes' : '' }, 'Reinstate: ' + e.name); back(); }; };
 
 /* ---------- reports (v4G.1: catalogue, key figures, search, sort) ---------- */
 const HALQAS = ['Halqa 1', 'Halqa 2', 'Halqa 3', 'Halqa 4', 'Halqa 5'], LEVELS = ['Higher Secondary', 'High', 'Middle', 'Primary'];
@@ -1470,6 +1491,7 @@ const RMETA = {
   exceptions: { g: 0, d: 'Staff below their substantive scale, and surplus staff attached elsewhere.', k: [['Staff listed', 'count'], ['Institutions', 'distinct', 'EMIS']] },
   directory: { g: 0, d: 'Every employee with post, scale, mobile and verification.', k: [['Employees', 'count'], ['Institutions', 'distinct', 'EMIS'], ['Not yet verified', 'countif', 'Verification', v => v !== 'Verified']] },
   retirements: { g: 0, d: 'Employees reaching the age of 60 in the next 12 months.', k: [['Employees', 'count'], ['Institutions', 'distinct', 'EMIS']] },
+  departures: { g: 0, d: 'Retirements, deaths, transfers out and other departures: who entered them and the DEO office\'s decision.', k: [['Departures', 'count'], ['To be checked', 'countif', 'Status', v => /to be checked|Pending/.test(v)]] },
   community: { g: 0, d: 'Community Teachers, contingent paid and other staff without posts: job, who pays, monthly wage.', k: [['People', 'count'], ['Community Teachers', 'countif', 'Type', v => v === 'Community Teacher'], ['Contingent paid', 'countif', 'Type', v => v === 'Contingent paid'], ['Wages a month (Rs)', 'sum', 'Monthly wage (Rs)']] },
   students: { g: 1, d: 'Student registers: enrolment by class, admissions, leaving and dropouts. No names.', k: [['Enrolled', 'sum', 'Enrolled (register)'], ['Boys', 'sum', 'Boys'], ['Girls', 'sum', 'Girls'], ['Registers not started', 'countif', 'Register', v => v !== 'Yes']] },
   attendance: { g: 1, d: 'Staff and student attendance by institution, this month and last.', k: [['Staff present', 'avg%', 'Staff present %'], ['Students present', 'avg%', 'Student attendance %'], ['Late arrivals', 'sum', 'Late arrivals'], ['Absent without leave (staff-days)', 'sum', 'Absent without leave (staff-days)']] },
@@ -1617,6 +1639,13 @@ BIND.review = async x => {
     html = `<div class="kv2"><b>Type</b><span>${esc(c.kind || 'Community Teacher')}${c.job && c.job !== 'Teacher' ? ' · ' + esc(c.job) : ''}</span><b>Name</b><span>${esc(c.name)} ${rel(c.gender)} ${esc(c.father_name)}</span><b>CNIC</b><span>${esc(c.cnic || '–')}</span><b>Qualification</b><span>${esc(c.qualification || '–')}</span><b>Subject</b><span>${esc(c.subject || '–')}</span>
       <b>Paid by</b><span>${esc(c.paid_by || '–')}${c.paid_by_name ? ' (' + esc(c.paid_by_name) + ')' : ''}${c.honorarium ? ' · Rs ' + esc(c.honorarium) + ' a month' : ''}</span><b>Serving since</b><span>${esc(dmy(c.from_date))}</span>${c.order_no ? `<b>Order</b><span>${esc(c.order_no)}${c.order_date ? ' dated ' + esc(dmy(c.order_date)) : ''}</span>` : ''}<b>Mobile</b><span>${esc(c.mobile || '–')}</span></div>
       <p class="muted">Staff not on posts are not civil servants and are not counted against any post.</p>`;
+  }
+  if (x.sheet === 'Departures') {
+    const dp = it.departure, e = it.employee;
+    html = `<div class="kv2"><b>Employee</b><span>${esc(dp.name)}${e ? ', ' + esc(e.employee.own_designation || e.employee.designation) : ''}</span><b>Institution</b><span>${esc(x.inst)}</span>
+      <b>Reason</b><span>${esc(dp.reason)}</span><b>With effect from</b><span>${esc(dmy(dp.date))}</span><b>Order</b><span>${esc(dp.order_no || '–')}</span><b>Remarks</b><span>${esc(dp.remark || '–')}</span>
+      <b>Entered by</b><span>${esc(dp.entered_by)} on ${esc(dmy(String(dp.entered_on).slice(0, 10)))}</span>${e && e.employee.dob ? `<b>Date of birth</b><span>${esc(dmy(e.employee.dob))} (reaches 60 on ${esc(dmy((Number(e.employee.dob.slice(0, 4)) + 60) + e.employee.dob.slice(4)))})</span>` : ''}</div>
+      <p class="muted">${dp.status ? 'Approve: the employee leaves the post from that date. Return: the report is not accepted and the employee stays.' : 'Entered before the DEO-only rule and already in effect. Approve: confirm it. Return: reinstate the employee on the post.'}</p>`;
   }
   if (x.sheet === 'Attachments') {
     const a = it.attachment, e = it.employee;
