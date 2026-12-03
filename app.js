@@ -106,8 +106,16 @@ function classesFor(level) {
 }
 
 /* ---------------- network ---------------- */
+/** fetch with a time limit (v4K.2): on a weak signal the phone thinks it is online and a request can hang for minutes */
+async function fetchT(url, opt, ms) {
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, t = ac ? setTimeout(() => ac.abort(), ms) : 0;
+  try { return await fetch(url, Object.assign({}, opt, ac ? { signal: ac.signal } : {})); }
+  catch (e) { if (e && e.name === 'AbortError') { const x = new Error('Weak internet: no answer from the server. Showing the copy saved on this phone.'); x.weak = true; throw x; } throw e; }
+  finally { if (t) clearTimeout(t); }
+}
 async function api(action, payload) {
-  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator }) });
+  let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator }) }, 20000); }
+  catch (e) { if (e.weak) toast(e.message); throw e; }
   const j = await r.json();
   if (j.auth) { signOut(true); throw new Error(j.error); }
   return j;
@@ -130,7 +138,7 @@ async function sync() {
   if (syncing || !ob.length || !navigator.onLine || !S.token) { showSync(); return; }
   syncing = true; showSync();
   try {
-    const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, sent_ms: Date.now(), items: ob.slice(0, 25) }) });
+    const r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, sent_ms: Date.now(), items: ob.slice(0, 25) }) }, 120000);   // not answered: entries stay and go again (the server ignores repeats)
     const j = await r.json();
     if (j.auth) { signOut(true); return; }
     if (!j.ok) throw new Error(j.error);
@@ -241,7 +249,7 @@ function bindLogin() {
     S.operator = $('#lo').value.trim(); LS.set('operator', S.operator);
     $('#lb').disabled = true;
     try {
-      const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'login', payload: { code: $('#lc').value.trim(), pin: $('#lp').value.trim() } }) });
+      const r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'login', payload: { code: $('#lc').value.trim(), pin: $('#lp').value.trim() } }) }, 30000);
       const j = await r.json();
       if (!j.ok) throw new Error(j.error);
       S.token = j.token; S.user = j.user; LS.set('token', j.token); LS.set('user', j.user);
