@@ -8,7 +8,7 @@
 
 const IMPLC = {
   band: s => s >= 90 ? 'green' : s >= 60 ? 'amber' : 'red',
-  word: b => b === 'green' ? 'Fully implemented' : b === 'amber' ? 'In progress' : 'Behind',
+  word: b => b === 'green' ? 'Fully implemented' : b === 'amber' ? 'In progress' : 'Getting started',
   ring(score, size) { const r = 52, c = 2 * Math.PI * r, b = IMPLC.band(score);
     return `<svg class="iring ${b}" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="Index ${score} of 100"><circle cx="60" cy="60" r="${r}" class="trk"/><circle cx="60" cy="60" r="${r}" class="val" stroke-dasharray="${c * score / 100} ${c}" transform="rotate(-90 60 60)"/><text x="60" y="66" text-anchor="middle">${score}</text></svg>`; },
   bar(label, v, max) { return `<div class="ibar"><span>${label}</span><div><i style="width:${Math.round(v * 100 / max)}%"></i></div><b>${Math.round(v)}<small>/${max}</small></b></div>`; }
@@ -27,7 +27,7 @@ BIND.impl = async () => {
     if (j.one_ || role() === 'SCHOOL') {
       const x = j.one || (j.institutions || [])[0]; if (!x) { $('#ib').innerHTML = '<div class="card"><p class="muted">Not available for this office.</p></div>'; return; }
       const parts = ['Setup', 'Monthly', 'Daily'];
-      $('#ib').innerHTML = `<div class="card ihero"><div>${IMPLC.ring(x.score, 132)}</div><div class="grow"><h2>${esc(x.name)}</h2><p class="iword ${x.band}">${IMPLC.word(x.band)}</p>
+      $('#ib').innerHTML = `<div class="card ihero"><div>${IMPLC.ring(x.score, 132)}</div><div class="grow"><h2>${esc(nameCase(x.name))}</h2><p class="iword ${x.band}">${IMPLC.word(x.band)}</p>
           ${IMPLC.bar('Setup', x.setup, 40)}${IMPLC.bar('Monthly', x.monthly, 20)}${IMPLC.bar('Daily', x.daily, 40)}
           <p class="muted">90 or more is fully implemented. ${daysNote} Updated ${esc(dmy(j.generated))}.</p></div></div>
         ${parts.map(pt => `<div class="card"><h3>${pt}</h3><div class="list">${x.items.filter(it => it.part === pt).map(it => `<div class="it ${it.done ? '' : 'tap'}" ${it.done ? '' : `onclick="IMPLGO('${it.fix}')"`}>
@@ -47,7 +47,7 @@ BIND.impl = async () => {
           <p class="muted">Average index of ${s.count} institutions. ${s.approvalsOver3Days ? `<b class="db-no">${s.approvalsOver3Days} approval${s.approvalsOver3Days > 1 ? 's' : ''} waiting more than 3 days.</b>` : 'No approval waiting more than 3 days.'} ${daysNote}</p>
           ${['DEO_OFFICE', 'ADMIN'].includes(role()) ? `<button class="btn alt" onclick="go('cert',{})">Print certificates (${s.green})</button>` : ''}</div></div>
         <div class="card"><div class="row"><div><label>Halqa</label><select id="ihq">${opts(halqas, hq, 'All')}</select></div><div><label>Level</label><select id="ilv">${opts(levels, lv, 'All')}</select></div></div>
-          <div class="list">${f.slice(0, 600).map(x => `<div class="it tap" onclick="pick('${esc(x.emis)}');setTimeout(()=>go('impl'),50)"><span class="isc ${x.band}">${x.score}</span><div class="grow"><b>${esc(x.name)}</b>
+          <div class="list">${f.slice(0, 600).map(x => `<div class="it tap" onclick="pick('${esc(x.emis)}');setTimeout(()=>go('impl'),50)"><span class="isc ${x.band}">${x.score}</span><div class="grow"><b>${esc(nameCase(x.name))}</b>
             <div class="sub">${esc(x.halqa || '')} · ${esc(x.level)} · setup ${Math.round(x.setup)}/40 · monthly ${Math.round(x.monthly)}/20 · daily ${Math.round(x.daily)}/40</div>
             ${x.items.length ? `<div class="sub">To do: ${esc(x.items.slice(0, 3).map(i => i.label).join('; '))}${x.items.length > 3 ? '…' : ''}</div>` : ''}</div><span class="chev">›</span></div>`).join('') || '<p class="muted">None.</p>'}</div></div>`;
       document.querySelectorAll('.ich').forEach(b => b.onclick = () => { band = band === b.dataset.b ? '' : b.dataset.b; LS.set('iband', band); draw(); });

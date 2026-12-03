@@ -51,6 +51,10 @@ const TT = {
         set: s.kind === 'elective' ? TT.eset(sec, s.subject) : 0 }; });
     // electives taught at the same time to different students (e.g. boys Agriculture, girls Home Economics): one set of periods, several teachers (v4K)
     out.forEach(r => { if (r.set) r.par = out.filter(x => x.set === r.set).length > 1 ? r.set : 0; });
+    // IX–X Science: Biology OR Computer Education & IT; when both are taught (periods given to both) they run side by side in the same periods (v4L)
+    const alt = out.find(r => r.subject === 'Computer Education & IT' && sub.find(s => s.subject === r.subject && s.alt)), bio = alt && out.find(r => r.subject === sub.find(s => s.subject === alt.subject).alt);
+    if (alt) { alt.alt = bio ? bio.subject : 'Biology';
+      if (bio && alt.periods > 0 && bio.periods > 0) { alt.scheme = bio.scheme; bio.par = alt.par = 'BC'; } }
     as.filter(a => !out.some(o => o.subject === a.subject)).forEach(a => out.push({ subject: a.subject, scheme: 0, kind: 'extra', periods: Number(a.periods), teacher_id: a.teacher_id, combine: a.combine || '' }));
     return out;
   },
@@ -214,7 +218,7 @@ BIND.timetable = arg => {
         ${ne > 1 && sec.electives.length > ne ? `<div class="row">${sec.electives.map(e => `<div><label>${esc(e)}: period set</label><select class="tes" data-e="${esc(e)}">${opts(Array.from({ length: ne }, (_, k) => [String(k + 1), 'Set ' + (k + 1)]), String(TT.eset(sec, e)))}</select></div>`).join('')}</div><p class="muted">Electives in the same set are taught at the same time to different students.</p>` : ''}` : ''}
       <p class="muted">Scheme of Studies: <b>${sch}</b> periods a week · planned <b>${planned}</b> of ${TT_SLOTS} slots${comp != null ? ` · teachers assigned for <b>${comp}%</b> of the scheme` : ''}${planned > TT_SLOTS ? ' · <span class="db-no">more periods than the week has</span>' : ''}</p></div>
       <div class="card"><div class="ttrows">${rows.map((r, k) => { const gone = r.teacher_id && !teachers.some(t => t.id === r.teacher_id);
-        return `<div class="ttr${r.periods < r.scheme ? ' short' : ''}" data-k="${k}"><div class="ttsub"><b>${esc(r.subject)}</b><span>scheme ${r.scheme || '–'}${r.kind === 'grade' ? ' · graded' : ''}${r.par ? ' · same periods as ' + esc(rows.filter(x => x.par === r.par && x !== r).map(x => x.subject).join(', ')) : ''}</span></div>
+        return `<div class="ttr${r.periods < r.scheme ? ' short' : ''}" data-k="${k}"><div class="ttsub"><b>${esc(r.subject)}</b><span>scheme ${r.scheme || '–'}${r.kind === 'grade' ? ' · graded' : ''}${r.par ? ' · same periods as ' + esc(rows.filter(x => x.par === r.par && x !== r).map(x => x.subject).join(', ')) : r.alt ? ' · alternative to ' + esc(r.alt) + ': if both are taught, give it the same periods' : ''}</span></div>
           <input class="ttper" type="number" min="0" max="45" inputmode="numeric" value="${r.periods}" title="Periods a week">
           <select class="ttt">${opts(teachers.map(t => [t.id, t.name + ' · ' + t.title + (t.kind === 'Community' ? ' (community)' : t.kind === 'Surplus' ? ' (surplus)' : '')]), r.teacher_id, gone ? '— left: reassign —' : '— not assigned —')}</select>
           <select class="ttc" title="Taught together with">${opts([['', 'Taught alone']].concat(others.map(o => [o.key, 'With ' + TT.label(o)])), (r.combine || '').split(',').find(x => x && x !== sec.key) || '')}</select></div>`; }).join('')}</div>

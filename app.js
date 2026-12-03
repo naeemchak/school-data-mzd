@@ -193,7 +193,7 @@ const inst = () => { const b = (S.boot && S.boot.institutions || []).find(i => i
   return d && d.emis === S.emis ? Object.assign({}, b || {}, d) : b || d || {}; };
 const role = () => S.user && S.user.role;
 /** during the roll-out every verification is tentative (against the record entered); substantive verification against the service book follows through hubs (v4J.4) */
-const verLabel = e => e.verified === 'Verified' ? (e.verify_basis === 'Substantive' ? 'Substantively verified' : 'Tentatively verified') : 'Unverified';
+const verLabel = e => e.verified === 'Verified' ? (e.verify_basis === 'Substantive' ? 'Substantively verified' : 'Tentatively verified') : 'Not yet verified';
 
 /* ---------------- navigation ---------------- */
 function go(view, arg) { S.stack.push([S.view, S.arg]); S.view = view; S.arg = arg; try { history.pushState({ v: view }, ''); } catch (e) { } render(); window.scrollTo(0, 0); }
@@ -213,6 +213,20 @@ function signOut(expired) {
 /* ---------------- views ---------------- */
 const V = {};
 
+/* ---------- v4L display helpers ---------- */
+/** institution names typed in capitals are shown in mixed case; abbreviations stay as they are; the stored name never changes */
+const NC_KEEP = /^(GBHS|GBMS|GBPS|GGHS|GGMS|GGPS|GHSS|GBHSS|GGHSS|GPS|GMS|GHS|HSS|HS|MS|PS|EMIS|DEO|DDEO|AEO|AJK|SMC|MZD|PET|BPS|ECE|IT|II|III|IV|VI|VII|VIII|IX|X|XI|XII|E&SE|SST|EST|DPI|PSC|UAJK|AKU|CT)$/;
+function nameCase(s) {
+  s = String(s == null ? '' : s); if (!/[A-Z]{3}/.test(s) || /[a-z]/.test(s)) return s;
+  return s.replace(/[A-Za-z][A-Za-z&.']*/g, w => NC_KEEP.test(w.replace(/[.']/g, '')) ? w : w.charAt(0) + w.slice(1).toLowerCase());
+}
+/** home tiles carry the same line icon as the side menu */
+const TILE_ICON = { staff: 'staff', posts: 'posts', enrol: 'enrol', fees: 'fees', results: 'results', impl: 'impl', timetable: 'timetable', attendance: 'attendance', students: 'students', building: 'building', approvals: 'check', settings: 'settings' };
+function tileIcons(root) {
+  (root || document).querySelectorAll('.tile').forEach(t => { if (t.querySelector('.tic')) return; const m = (t.getAttribute('onclick') || '').match(/go\('(\w+)'/);
+    const ic = m && ICON[TILE_ICON[m[1]] || m[1]]; if (ic) t.insertAdjacentHTML('afterbegin', `<span class="tic" aria-hidden="true">${ic}</span>`); });
+}
+
 function render() {
   const app = $('#app');
   NAV.close();
@@ -223,11 +237,12 @@ function render() {
   $('#back').hidden = !S.stack.length;
   const i = inst();
   const TOP = { building: '', institutions: 'Institutions', search: 'Staff search', approvals: 'Approvals', review: 'Review', reports: 'Reports', report: 'Reports', settings: 'Settings', about: 'About' };
-  $('#title').textContent = TOP[S.view] && role() !== 'SCHOOL' ? TOP[S.view] : S.emis ? (i.name || S.emis) : S.user.name;
+  $('#title').textContent = TOP[S.view] && role() !== 'SCHOOL' ? TOP[S.view] : S.emis ? nameCase(i.name || S.emis) : nameCase(S.user.name);
   NAV.render();
   if (S.view === 'home' && role() !== 'SCHOOL' && !S.emis) { app.innerHTML = V.picker(); bindPicker(); showSync(); return; }
   if (!S.emis && role() !== 'SCHOOL' && S.view === 'impl') { app.innerHTML = V.impl(); BIND.impl(); showSync(); return; }
   app.innerHTML = (V[S.view] || V.home)(S.arg);
+  tileIcons(app);
   (BIND[S.view] || (() => { }))(S.arg);
   showSync();
 }
@@ -273,7 +288,7 @@ V.picker = () => {
 function pickerRows(list, q) {
   q = q.toLowerCase();
   return list.filter(i => !q || (i.name + i.emis).toLowerCase().includes(q)).slice(0, 80).map(i =>
-    `<div class="it" onclick="pick('${esc(i.emis)}')"><div class="grow"><b>${esc(i.name)}</b><div class="sub">${esc(i.level)} · ${esc(i.emis)} ${i.aeo_circle ? '· ' + esc(i.aeo_circle) : i.halqa ? '· ' + esc(i.halqa) : ''}</div></div>›</div>`).join('')
+    `<div class="it" onclick="pick('${esc(i.emis)}')"><div class="grow"><b>${esc(nameCase(i.name))}</b><div class="sub">${esc(i.level)} · ${esc(i.emis)} ${i.aeo_circle ? '· ' + esc(i.aeo_circle) : i.halqa ? '· ' + esc(i.halqa) : ''}</div></div>›</div>`).join('')
     || '<p class="muted">No match.</p>';
 }
 function bindPicker() { DASH.load($('#dash')); $('#pf').oninput = e => { $('#pl').innerHTML = pickerRows(S.boot.institutions, e.target.value); }; }
@@ -375,7 +390,7 @@ V.staff = () => {
     <div class="sub">${outOfTitle(e) ? esc(e.own_designation) + ' <span class="badge w">' + (e.placement === 'Current charge basis' ? 'current charge' : e.placement === 'Officiating basis' ? 'officiating' : BASES.includes(e.placement) ? 'against' : 'basis not stated') + ': ' + esc(e.designation) + ' post</span>' : esc(e.designation)} · BPS ${esc(e.post_bps)}${e.personal_bps && e.personal_bps !== e.post_bps ? ' (personal ' + esc(e.personal_bps) + ')' : ''} · ${esc(e.service_status)}
     ${e.charge_type ? '<br><span class="badge">' + esc(e.charge_type) + ': ' + esc(e.charge_designation) + '</span>' : ''}
     ${e.attached_here ? '<br><span class="badge w">Surplus · attached here from ' + esc(e.emis) + '</span>' : e.attached_to ? '<br><span class="badge w">Surplus · attached to ' + esc(e.attached_to) + '</span>' : e.surplus ? '<br><span class="badge w">' + esc(e.surplus) + (e.salary_source ? ' · salary: ' + esc(e.salary_source) : '') + '</span>' : ''}</div></div>
-    ${e.dep_pending ? `<span class="badge w">${esc(e.dep_pending)}: awaiting DEO</span>` : ''}${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${verLabel(e)}</span></div>`).join('');
+    ${e.dep_pending ? `<span class="badge w">${esc(e.dep_pending)}: awaiting DEO</span>` : ''}${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'n'}">${verLabel(e)}</span></div>`).join('');
   // reaching 60 within 3 months: retirement on the 60th birthday is applied by the app (v4K.1)
   const d60 = e => { if (!/^\d{4}-\d{2}-\d{2}$/.test(e.dob || '')) return ''; return (Number(e.dob.slice(0, 4)) + 60) + e.dob.slice(4); };
   const lim = (() => { const x = new Date(); x.setMonth(x.getMonth() + 3); return x.toISOString().slice(0, 10); })();
@@ -398,7 +413,7 @@ V.staff = () => {
   <div class="list">${list || '<p class="muted">No employee on the register yet. Use “First-time entry” for each employee who is not yet in the database.</p>'}</div></div>
   <div class="card"><div class="db-sh rhead"><h3>Staff not on posts (${(d.community || []).length})</h3><span class="rbtn"><button class="btn alt" onclick="go('ct',{})">+ Add</button></span></div>
   <p class="muted">Community Teachers, contingent paid staff (Naib Qasid, Chowkidar…) and others working here without a sanctioned post. Not counted against posts; marked in attendance. Government employees go in the register above.</p>
-  ${(d.community || []).length ? `<div class="list">${d.community.map(c => `<div class="it tap" onclick="go('ct',{id:'${esc(c.id)}'})"><div class="grow"><b>${esc(c.name)}</b> <span class="muted">${rel(c.gender)} ${esc(c.father_name)}</span><div class="sub">${(c.kind || 'Community Teacher') === 'Community Teacher' ? 'Community Teacher' + (c.subject ? ' · ' + esc(c.subject) : '') : esc(c.job || c.kind) + ' · ' + esc(c.kind)}${c.paid_by ? ' · paid from ' + esc(c.paid_by) : ''}${c.honorarium ? ' · Rs ' + esc(c.honorarium) : ''}</div></div><span class="badge ${c.status === 'Approved' || c.status === 'Accepted' ? 'o' : 'w'}">${c.status === 'Approved' || c.status === 'Accepted' ? 'Verified' : c.status === 'Returned' ? 'Returned' : 'Unverified'}</span><span class="chev">›</span></div>`).join('')}</div>` : ''}</div>
+  ${(d.community || []).length ? `<div class="list">${d.community.map(c => `<div class="it tap" onclick="go('ct',{id:'${esc(c.id)}'})"><div class="grow"><b>${esc(c.name)}</b> <span class="muted">${rel(c.gender)} ${esc(c.father_name)}</span><div class="sub">${(c.kind || 'Community Teacher') === 'Community Teacher' ? 'Community Teacher' + (c.subject ? ' · ' + esc(c.subject) : '') : esc(c.job || c.kind) + ' · ' + esc(c.kind)}${c.paid_by ? ' · paid from ' + esc(c.paid_by) : ''}${c.honorarium ? ' · Rs ' + esc(c.honorarium) : ''}</div></div><span class="badge ${c.status === 'Approved' || c.status === 'Accepted' ? 'o' : c.status === 'Returned' ? 'w' : 'n'}">${c.status === 'Approved' || c.status === 'Accepted' ? 'Verified' : c.status === 'Returned' ? 'Returned' : 'Not yet verified'}</span><span class="chev">›</span></div>`).join('')}</div>` : ''}</div>
   ${out ? `<div class="card"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
   ${inc ? `<div class="card"><h2>Incoming transfers</h2><p class="muted">The record comes here after the outgoing institution confirms relieving and the AEO / DDEO / DEO office of both institutions approve.</p><div class="list">${inc}</div></div>` : ''}`;
 };
@@ -1192,7 +1207,7 @@ BIND.approvals = async () => {
     const late = f.filter(x => ageDays(x) > 3).length;
     $('#an').textContent = `${f.length} shown, oldest first${late ? ` · ${late} waiting more than 3 days` : ''}. Tap an item to see the full record and decide.`;
     $('#al').innerHTML = f.slice(0, 1000).map(x => { const a = ageDays(x);
-      return `<div class="it tap" onclick="openReview(${x._k})"><div class="grow"><b>${esc(x.inst)}</b> <span class="pill">${KIND[x.sheet] || x.sheet}</span><div class="sub">${esc(x.what)}</div><div class="sub">${esc(dmy(x.submitted_on))} · ${esc(x.submitted_by)}</div></div>`
+      return `<div class="it tap" onclick="openReview(${x._k})"><div class="grow"><b>${esc(nameCase(x.inst))}</b> <span class="pill">${KIND[x.sheet] || x.sheet}</span><div class="sub">${esc(x.what)}</div><div class="sub">${esc(dmy(x.submitted_on))} · ${esc(x.submitted_by)}</div></div>`
         + `<span class="age ${a > 3 ? 'late' : ''}">${a < 1 ? 'today' : a + (a === 1 ? ' day' : ' days')}</span><span class="chev">›</span></div>`; }).join('')
       + (f.length > 1000 ? `<p class="muted">First 1,000 shown. Search or choose a type to narrow the list.</p>` : '') || '<p class="muted">No item matches.</p>';
   };
@@ -1339,7 +1354,7 @@ const NAV = (() => {
     list = items();
     $('#nav').innerHTML = list.map((it, k) => it.sec !== undefined ? (it.sec ? `<li class="sec">${esc(it.sec)}</li>` : '<li class="sec"></li>')
       : `<li><a class="${it.on ? 'on' : ''}" onclick="NAV.pick(${k})">${ICON[it.icon] || ''}<span>${esc(it.label)}</span>${it.count ? `<span class="ct">${it.count}</span>` : ''}</a></li>`).join('');
-    $('#sidefoot').innerHTML = `${esc(S.user.name)}<br>${esc(S.user.code)}${S.operator ? ' · ' + esc(S.operator) : ''}`;
+    $('#sidefoot').innerHTML = `${esc(nameCase(S.user.name))}<br>${esc(S.user.code)}${S.operator ? ' · ' + esc(S.operator) : ''}`;
   }
   return {
     render, pick: k => { const it = list[k]; close(); if (it && it.go) it.go(); },
@@ -1419,7 +1434,7 @@ BIND.institutions = async () => {
     const vis = groups.filter(([n, f]) => all.some(f));
     $('#iseg').innerHTML = `<button class="${sel === '' ? 'on' : ''}" data-g="">All</button>` + vis.map(([n]) => `<button class="${sel === n ? 'on' : ''}" data-g="${esc(n)}">${esc(n.replace('Primary · ', ''))}</button>`).join('');
     $('#iseg').querySelectorAll('button').forEach(b => b.onclick = () => { sel = b.dataset.g; LS.set('inst_group', sel); draw(); });
-    const row = i => { const f = fig[i.emis] || {}; return `<div class="it tap" onclick="pick('${esc(i.emis)}')"><div class="grow"><b>${esc(i.name)}</b><div class="sub">${esc(i.emis)}${i.halqa ? ' · ' + esc(i.halqa) : ''}${f.enrol ? ` · ${f.enrol} students (${monthLabel(f.enrolMonth)})` : f.enrolMonth === '' && sc ? ' · <span class="db-no">no enrolment entered</span>' : ''}</div></div><span class="chev">›</span></div>`; };
+    const row = i => { const f = fig[i.emis] || {}; return `<div class="it tap" onclick="pick('${esc(i.emis)}')"><div class="grow"><b>${esc(nameCase(i.name))}</b><div class="sub">${esc(i.emis)}${i.halqa ? ' · ' + esc(i.halqa) : ''}${f.enrol ? ` · ${f.enrol} students (${monthLabel(f.enrolMonth)})` : f.enrolMonth === '' && sc ? ' · <span class="db-no">no enrolment entered</span>' : ''}</div></div><span class="chev">›</span></div>`; };
     $('#il').innerHTML = vis.filter(([n]) => !sel || n === sel).map(([n, f]) => {
       const list = all.filter(i => f(i) && (!q || (i.name + i.emis).toLowerCase().includes(q)));
       if (!list.length) return '';
@@ -1458,7 +1473,7 @@ BIND.search = () => {
     $('#sr').innerHTML = found.map((e, k) => `<div class="it tap" onclick="openStaff(${k})"><div class="grow"><b>${esc(e.name)}</b> <span class="muted">${rel(e.gender)} ${esc(e.father_name || '')}</span>
       <div class="sub">${esc(e.own_designation || e.designation)}${e.own_designation && e.own_designation !== e.designation ? ' · against ' + esc(e.designation) + ' post' : ''} · BPS ${esc(e.post_bps)}</div>
       <div class="sub">${esc(e.station)}${e.halqa ? ' · ' + esc(e.halqa) : ''} · ${esc(e.cnic)}${e.personnel_no ? ' · P.No ' + esc(e.personnel_no) : ''}</div></div>
-      ${e.record_state === 'Left' ? `<span class="badge">${esc(e.duty_status || 'Left')}</span>` : `<span class="badge ${e.verified === 'Verified' ? 'o' : 'w'}">${verLabel(e)}</span>`}<span class="chev">›</span></div>`).join('');
+      ${e.record_state === 'Left' ? `<span class="badge">${esc(e.duty_status || 'Left')}</span>` : `<span class="badge ${e.verified === 'Verified' ? 'o' : 'n'}">${verLabel(e)}</span>`}<span class="chev">›</span></div>`).join('');
     S.searchFound = found;
   };
   $('#sq').oninput = () => { clearTimeout(t); t = setTimeout(run, 350); };
@@ -1515,7 +1530,7 @@ const RMETA = {
   teacher_results: { g: 3, d: 'Latest results linked to the teacher who taught the subject. Choose a Halqa and level first.', k: [['Teachers', 'distinct', 'Teacher'], ['Appeared', 'sum', 'Appeared'], ['Pass rate', 'pct', ['Passed', 'Appeared']]] },
   infrastructure: { g: 4, d: 'Buildings, rooms, water, electricity, toilets, furniture and location.', k: [['Profiles entered', 'countif', 'Profile status', v => v && v !== 'Not entered'], ['Dangerous buildings', 'countif', 'Condition', v => /^Dangerous/.test(v)], ['No electricity', 'countif', 'Electricity', v => v === 'No'], ['No drinking water', 'countif', 'Drinking water', v => v === 'No']] },
   smc: { g: 4, d: 'School Management Committees: members, chairperson and meetings.', k: [['Committees entered', 'countif', 'Committee entered', v => /^y/i.test(v)], ['Meetings in 12 months', 'sum', 'Meetings in last 12 months']] },
-  implementation: { g: 5, d: 'The implementation index of every institution, with what is still to do.', k: [['Average index', 'avg', 'Index (of 100)'], ['Fully implemented', 'countif', 'Status', v => /fully/i.test(v)], ['In progress', 'countif', 'Status', v => /progress/i.test(v)], ['Behind', 'countif', 'Status', v => /behind/i.test(v)]] },
+  implementation: { g: 5, d: 'The implementation index of every institution, with what is still to do.', k: [['Average index', 'avg', 'Index (of 100)'], ['Fully implemented', 'countif', 'Status', v => /fully/i.test(v)], ['In progress', 'countif', 'Status', v => /progress/i.test(v)], ['Getting started', 'countif', 'Status', v => /behind|getting started/i.test(v)]] },
   compliance: { g: 5, d: 'Who has updated what: staff, enrolment, fees and results per institution.', k: [['Institutions', 'count'], ['No enrolment sent', 'countif', 'Last enrolment month', v => /^NONE/.test(v)], ['Staff not yet verified', 'sum', 'Not yet verified']] },
   focal: { g: 5, d: 'Heads and app focal persons with mobile numbers.', k: [['Institutions', 'count'], ['Focal person named', 'countif', 'App focal person', v => !!v]] }
 };
@@ -1535,7 +1550,7 @@ function repKeys(r, rows, meta) {
   }).filter(x => x[1] !== '');
 }
 function cueOf(h, v) {
-  if (typeof v !== 'number') return /^(Behind|Basis not stated|NONE)/.test(String(v)) ? 'cb' : '';
+  if (typeof v !== 'number') return /^(Basis not stated|NONE)/.test(String(v)) ? 'cb' : /^Getting started$/.test(String(v)) ? 'ci' : '';
   if (/^Vacant$|not stated|current charge \(No\.\)/i.test(h)) return v > 0 ? 'cw' : '';
   if (/SHORT|NOT DEPOSITED|Not deposited|absent without|Dangerous/i.test(h)) return v > 0 ? 'cb' : '';
   if (/Difference/i.test(h)) return v < 0 ? 'cb' : '';
@@ -1579,6 +1594,7 @@ BIND.report = async arg => {
     r = LS.get(ck, null);
     if (navigator.onLine) { $('#rcount').textContent = 'Loading…'; try { const j = await api('report', f); if (j.ok) { r = j; r.at = now_(); try { LS.set(ck, r); } catch (e) { } } else { r = null; $('#rt').innerHTML = `<tbody><tr><td><div class="msg w">${esc(j.error)}</div></td></tr></tbody>`; $('#rk').innerHTML = ''; $('#rcount').textContent = ''; return; } } catch (e) { } }
     if (!r) { $('#rt').innerHTML = '<tbody><tr><td class="muted">Not available offline yet.</td></tr></tbody>'; $('#rcount').textContent = ''; return; }
+    r.rows = r.rows.map(x => x.map(v => v === 'Behind' ? 'Getting started' : v));   // encouraging word for schools starting out (v4L)
     REP.cur = r; $('#rtitle').textContent = $('#rtitle2').textContent = r.title; $('#rnote').textContent = r.note + (r.at ? ` · updated ${dmy(r.at.slice(0, 10))} ${r.at.slice(11)}` : '') + (navigator.onLine ? '' : ' · offline copy');
     paint();
   };

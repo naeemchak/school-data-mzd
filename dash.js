@@ -73,7 +73,7 @@ const DASH = (() => {
 
     const hero = `<section class="db-hero">
       <div class="db-ht"><div><div class="db-org">E&amp;SE Department, Azad Jammu &amp; Kashmir</div>
-        <h2>${esc(d.scope)}</h2><div class="db-meta">${single ? esc(inst().level || '') : esc(levelLine)}${d.institutions.offices && !single ? ` and ${plural(d.institutions.offices, 'office')}` : ''}</div></div>
+        <h2>${esc(nameCase(d.scope))}</h2><div class="db-meta">${single ? esc(inst().level || '') : esc(levelLine)}${d.institutions.offices && !single ? ` and ${plural(d.institutions.offices, 'office')}` : ''}</div></div>
         <button class="db-refresh" onclick="DASH.refresh()" aria-label="Refresh figures">Refresh</button></div>
       <div class="db-figs">${heroFigs}</div>
       <div class="db-stamp">Figures as of ${esc(fmtTime(d.generated))}</div></section>`;
@@ -96,7 +96,7 @@ const DASH = (() => {
     /* implementation index in brief (officers) */
     const implSec = IM ? sec('Implementation', `${plural(IM.count, 'institution')}`, `<div class="db-impl">
         <div class="db-implr" onclick="DASHGO('impl')" role="button" tabindex="0">${typeof IMPLC !== 'undefined' ? IMPLC.ring(IM.avg, 120) : `<b>${IM.avg}</b>`}<span>average index</span></div>
-        <div class="db-impld"><div class="ichips">${[['green', IM.green, 'fully implemented'], ['amber', IM.amber, 'in progress'], ['red', IM.red, 'behind']].map(([b, n, w]) => `<button class="ich ${b}" onclick="DASHGO('impl','${b}')"><b>${nf(n)}</b>${w}</button>`).join('')}</div>
+        <div class="db-impld"><div class="ichips">${[['green', IM.green, 'fully implemented'], ['amber', IM.amber, 'in progress'], ['red', IM.red, 'getting started']].map(([b, n, w]) => `<button class="ich ${b}" onclick="DASHGO('impl','${b}')"><b>${nf(n)}</b>${w}</button>`).join('')}</div>
           ${IM.units.length > 1 ? `<h4>Average by ${IM.by.toLowerCase()}</h4>${hbars(IM.units.map(u => ({ label: u.name, value: u.avg, tip: `${u.name}: average ${u.avg} of 100, ${plural(u.n, 'institution')}` })), { fmt: v => v + '/100', cls: 'v1', max: 100 })}` : ''}
           <button class="btn alt" onclick="DASHGO('impl')">Open implementation index</button></div></div>`, 'db-s8') : '';
 
@@ -159,7 +159,7 @@ const DASH = (() => {
     const cmp = C.length ? `<h4>${C.some(x => x.gap) ? 'Top 10 and bottom 10 institutions' : 'Institutions ranked'} by latest pass rate</h4>
       <div class="db-tw"><table class="db-t db-rank"><thead><tr><th class="n">Rank</th><th>Institution</th><th>Latest exam</th><th class="n">Pass rate</th><th class="n">Change</th><th class="n">A+ and A</th></tr></thead><tbody>
       ${C.map(x => x.gap ? `<tr class="db-gap"><td colspan="6">${nf(x.gap)} more institutions in between</td></tr>`
-        : `<tr onclick="pick('${esc(x.emis)}')" class="db-click"><td class="n">${x.rank}</td><td><b>${esc(x.name)}</b><span>${esc(x.level)}${x.halqa ? ', ' + esc(x.halqa) : ''}</span></td>
+        : `<tr onclick="pick('${esc(x.emis)}')" class="db-click"><td class="n">${x.rank}</td><td><b>${esc(nameCase(x.name))}</b><span>${esc(x.level)}${x.halqa ? ', ' + esc(x.halqa) : ''}</span></td>
           <td>${esc(x.exam)}</td><td class="n"><b>${x.pass}%</b></td><td class="n ${x.change > 0 ? 'db-up' : x.change < 0 ? 'db-down' : ''}">${arrow(x.change)}</td><td class="n">${x.top}%</td></tr>`).join('')}
       </tbody></table></div>` : '';
     const resBody = R.exam ? `<div class="db-mini">
@@ -202,7 +202,7 @@ const DASH = (() => {
         ${fig(nf(I.rented), 'In rented buildings', '')}
       </div>
       ${probs.length ? hbars(probs.map(x => ({ label: x[2], value: x[1], tip: `${x[2]}: ${plural(x[1], 'institution')}` })), { cls: 'vw' }) : '<p class="db-p">No shortage flagged in the profiles entered so far.</p>'}
-      ${I.list.length ? `<div class="db-nr">${I.list.slice(0, 8).map(i => `<button class="db-chip" onclick="pick('${esc(i.emis)}')" title="${esc(i.what)}">${esc(i.name)}</button>`).join('')}</div>` : ''}`;
+      ${I.list.length ? `<div class="db-nr">${I.list.slice(0, 8).map(i => `<button class="db-chip" onclick="pick('${esc(i.emis)}')" title="${esc(i.what)}">${esc(nameCase(i.name))}</button>`).join('')}</div>` : ''}`;
     }
     const infra = sec('Buildings and facilities', I.entered && !single ? plural(I.entered, 'profile') : '', infraBody, single ? 'db-s12' : 'db-s6');
 
@@ -222,8 +222,8 @@ const DASH = (() => {
         ${fig(sp == null ? '–' : sp + '%', 'Students present', AT.students.schools ? (single ? `${nf(AT.students.present)} of ${nf(AT.students.enrolled)}` : `${plural(AT.students.schools, 'school')} marked`) : 'not marked')}
       </div>
       ${T.noDeparture ? `<p class="db-p db-small">${plural(T.noDeparture, 'departure')} not yet recorded.</p>` : ''}
-      ${!single && AT.notMarked && AT.notMarked.length ? `<p class="db-p db-small">Not marked${AT.notMarkedCount > AT.notMarked.length ? ` (${nf(AT.notMarkedCount)}; first ${AT.notMarked.length})` : ''}</p><div class="db-nr">${AT.notMarked.map(i => `<button class="db-chip" onclick="pick('${esc(i.emis)}')">${esc(i.name)}</button>`).join('')}</div>` : ''}
-      ${!single && AT.absentList.length ? `<p class="db-p db-small">Staff absent without leave</p><div class="db-nr">${AT.absentList.map(i => `<button class="db-chip" onclick="pick('${esc(i.emis)}')">${esc(i.name)} <span class="db-no">${i.n}</span></button>`).join('')}</div>` : ''}`;
+      ${!single && AT.notMarked && AT.notMarked.length ? `<p class="db-p db-small">Not marked${AT.notMarkedCount > AT.notMarked.length ? ` (${nf(AT.notMarkedCount)}; first ${AT.notMarked.length})` : ''}</p><div class="db-nr">${AT.notMarked.map(i => `<button class="db-chip" onclick="pick('${esc(i.emis)}')">${esc(nameCase(i.name))}</button>`).join('')}</div>` : ''}
+      ${!single && AT.absentList.length ? `<p class="db-p db-small">Staff absent without leave</p><div class="db-nr">${AT.absentList.map(i => `<button class="db-chip" onclick="pick('${esc(i.emis)}')">${esc(nameCase(i.name))} <span class="db-no">${i.n}</span></button>`).join('')}</div>` : ''}`;
     }
     const attSec = sec('Attendance', '', attBody, 'db-s12');
 
@@ -240,7 +240,7 @@ const DASH = (() => {
         ${fig(RG.enrolled ? pct(RG.withBform, RG.enrolled) + '%' : '–', 'With B-Form', `${nf(RG.orphans)} orphans · ${nf(RG.disabled)} with disability`)}
       </div>
       ${reasons.length ? `<p class="db-p db-small">Why children dropped out</p>` + hbars(reasons, { cls: 'vw' }) : ''}
-      ${RG.gap.length ? `<p class="db-p db-small">Register and reported enrolment differ</p><div class="db-nr">${RG.gap.map(g => `<button class="db-chip" onclick="pick('${esc(g.emis)}')" title="register ${g.register}, reported ${g.reported}">${esc(g.name)} <span class="db-no">${g.register} / ${g.reported}</span></button>`).join('')}</div>` : ''}`;
+      ${RG.gap.length ? `<p class="db-p db-small">Register and reported enrolment differ</p><div class="db-nr">${RG.gap.map(g => `<button class="db-chip" onclick="pick('${esc(g.emis)}')" title="register ${g.register}, reported ${g.reported}">${esc(nameCase(g.name))} <span class="db-no">${g.register} / ${g.reported}</span></button>`).join('')}</div>` : ''}`;
     }
     const regSec = sec('Student registers', RG.schools && !single ? plural(RG.schools, 'school') : '', regBody, single ? 'db-s12' : 'db-s6');
 
@@ -258,14 +258,16 @@ const DASH = (() => {
       table = sec(halqa ? 'By Halqa' : 'By institution', halqa ? '' : plural(d.units.length, 'institution'),
         `<div class="db-tw"><table class="db-t"><thead><tr><th>${halqa ? 'Halqa' : 'Institution'}</th>${halqa ? '<th class="n">Reporting</th>' : '<th>Updated</th>'}
         <th class="db-tsb">Students</th><th class="n">Staff</th><th class="n">Pupils / teacher</th><th class="n">Vacant posts</th><th class="n">Pass rate</th>${halqa ? '<th class="n">Profiles</th>' : ''}</tr></thead><tbody>
-        ${d.units.map(u => `<tr ${u.emis ? `onclick="pick('${esc(u.emis)}')" class="db-click"` : ''}><td><b>${esc(u.name)}</b><span>${esc(u.sub)}</span></td>
+        ${d.units.map(u => `<tr ${u.emis ? `onclick="pick('${esc(u.emis)}')" class="db-click"` : ''}><td><b>${esc(nameCase(u.name))}</b><span>${esc(u.sub)}</span></td>
           ${halqa ? `<td class="n">${nf(u.reporting)}/${nf(u.institutions)}</td>` : `<td>${u.lastMonth ? `<span class="db-ok">${monthLabel(u.lastMonth)}</span>` : '<span class="db-no">Not updated</span>'}</td>`}
           <td class="db-tsb"><span class="db-tbar"><i style="width:${u.students * 100 / maxS}%"></i></span>${nf(u.students)}</td>
           <td class="n">${nf(u.staff)}</td><td class="n">${u.ptr == null ? '–' : u.ptr}</td><td class="n">${u.vacant == null ? '–' : nf(u.vacant)}</td>
           <td class="n">${u.pass == null ? '–' : u.pass + '%'}</td>${halqa ? `<td class="n">${nf(u.profiles || 0)}${u.problems ? ` <span class="db-no">(${u.problems})</span>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>`, 'db-s12');
     }
 
-    return { hero: `<div class="db">${hero}</div>`, grid: `<div class="db"><div class="db-grid">${attention}${implSec}${attSec}${staffing}${retire}${results}${students}${fees}${regSec}${infra}${table}</div></div>` };
+    const rest = `${implSec}${attSec}${staffing}${retire}${results}${students}${fees}${regSec}${infra}${table}`;
+    return { hero: `<div class="db">${hero}</div>`, att: `<div class="db db-attw"><div class="db-grid">${attention}</div></div>`, rest: `<div class="db"><div class="db-grid">${rest}</div></div>`,
+      grid: `<div class="db"><div class="db-grid">${attention}${rest}</div></div>` };
   }
 
   /* ---------- tooltip (hover on desktop, tap on phones) ---------- */
@@ -292,7 +294,8 @@ const DASH = (() => {
   /** hero goes into el; the detail grid into #dash2 when the page has one (school home puts data entry in between) */
   function paint(el, d) {
     const r = render(d), el2 = document.getElementById('dash2');
-    if (el2) { el.innerHTML = r.hero; el2.innerHTML = r.grid; bindTips(el2); } else { el.innerHTML = r.hero + r.grid; }
+    // school home: what needs attention comes straight after the summary, before data entry (v4L)
+    if (el2) { el.innerHTML = r.hero + r.att; el2.innerHTML = r.rest; bindTips(el2); } else { el.innerHTML = r.hero + r.grid; }
     bindTips(el);
   }
   async function load(el, emis, fresh) {
