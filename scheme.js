@@ -9,11 +9,13 @@ const SCHEME = (() => {
   const VI_VIII = [['Urdu', 100], ['English', 100], ['Mathematics', 100], ['Islamiat / Religious Education', 50], ['Science', 100], ['Geography', 50],
     ['History', 50], ['Computer Education', 50], ['Understanding the Holy Quran / Ethics', 75]];
   const OPT_VI_VIII = ['Arabic', 'Drawing', 'Health & Physical Education', 'Home Economics', 'Agriculture', 'Electricity', 'Woodwork', 'Metalwork', 'Calligraphy'];
+  const SH = 'Science + Humanities';
   const core910 = cls => [['Urdu', 75], ['English', 75], cls === 'IX' ? ['Islamiat / Religious Education', 100] : ['Pakistan Studies', 100], ['Understanding the Holy Quran / Ethics', 50]];
   const ELECT_910 = ['Civics', 'Home Economics', 'Agriculture', 'Physiology & Hygiene', 'History of Pakistan', 'Arabic', 'Chinese', 'Punjabi', 'Kashmiri', 'Gojri',
     'Computer Science & IT', 'Geography', 'Food & Nutrition', 'Textile & Clothing', 'Advance Islamic Studies', 'Islamic History', 'Business Administration/Studies',
     'Environmental Studies', 'Urdu Literature', 'Education', 'Physical Education', 'Economics', 'English Literature', 'History of Civilizations',
-    'Commercial Geography', 'Kashmiriat', 'Psychology', 'History of Kashmir', 'Art, Model Drawing, Fine Arts', 'Computer Graphics & Animation', 'Statistics'];
+    'Commercial Geography', 'Kashmiriat', 'Psychology', 'History of Kashmir', 'Art, Model Drawing, Fine Arts', 'Computer Graphics & Animation', 'Statistics',
+    'Electrical Wiring'];   // v4M.2: Electrical Wiring is a Board (AJKBISE) elective, not in the Scheme 2025 list
   const TRADES_910 = ['Fashion Designing', 'Dress Making', 'Beautician & Cosmetology', 'Aesthetic Science & Health', 'Introduction to Plumbing/Solar Water Heater',
     'Technical Drawing & Plumbing Design', 'Basic HVACR', 'Applied HVACR', 'Applied Electrician', 'Domestic Electrician', 'Graphic Designing', 'Media Production',
     'Hospitality & Hotel Management', 'Tourism Management', 'Fundamentals of IOT', 'Cloud Computing', 'Professional Cooking & Chef', 'Culinary Arts & Food Science',
@@ -40,7 +42,10 @@ const SCHEME = (() => {
     if (['VI', 'VII', 'VIII'].includes(cls)) return { groups: [''], get: () => ({ fixed: VI_VIII, electives: OPT_VI_VIII, electiveMax: 75, electiveReq: 1, grades: G2 }) };
     if (['IX', 'X'].includes(cls)) return {
       groups: ['Science', 'General (Humanities)', 'Matric Tech'],
-      get: g => g === 'Science'
+      ttGroups: ['Science', 'General (Humanities)', SH, 'Matric Tech'],   // v4M.2: the timetable may also hold one section with both groups
+      get: g => g === SH
+        ? { fixed: core910(cls).concat([['Mathematics', 75], ['Physics', 75], ['Chemistry', 75], ['Biology', 75], ['Computer Education & IT', 75], ['General Mathematics', 75], ['General Science', 75]]), electives: ELECT_910, electiveMax: 75, grades: G3 }
+        : g === 'Science'
         ? { fixed: core910(cls).concat([['Mathematics', 75], ['Physics', 75], ['Chemistry', 75], ['Biology', 75], ['Computer Education & IT', 75]]), electives: [], grades: G3 }
         : g === 'Matric Tech'
           ? { fixed: core910(cls).concat([['General Mathematics', 75], ['General Science', 75]]), electives: TRADES_910, electiveMax: 75, grades: G3 }
@@ -78,11 +83,16 @@ const SCHEME = (() => {
     const out = g.fixed.map(([s]) => ({ subject: s, periods: pb[s] || 0, kind: 'core' }));
     (electives || []).filter(s => typeof s === 'string').forEach(s => out.push({ subject: s, periods: pb['*elective'] || 0, kind: 'elective' }));
     g.grades.forEach(s => out.push({ subject: s, periods: pb[s] || 0, kind: 'grade' }));
-    if (['IX', 'X'].includes(cls) && (group || f.groups[0]) === 'Science') { const c = out.find(x => x.subject === 'Computer Education & IT'); if (c) { c.periods = 0; c.alt = 'Biology'; } }
+    if (['IX', 'X'].includes(cls) && ['Science', SH].includes(group || f.groups[0])) { const c = out.find(x => x.subject === 'Computer Education & IT'); if (c) { c.periods = 0; c.alt = 'Biology'; } }
+    // v4M.2: Science and Humanities students in one section: common subjects together; each group's own subjects side by side in the same periods
+    if (group === SH) { const PAIR = { 'Mathematics': 'M', 'General Mathematics': 'M', 'Physics': 'S', 'General Science': 'S', 'Chemistry': 1, 'Biology': 2, 'Computer Education & IT': 2 };
+      out.forEach(x => { if (PAIR[x.subject]) { x.pair = PAIR[x.subject]; x.side = /^General /.test(x.subject) ? 'Humanities' : 'Science'; } else if (x.kind === 'elective') x.side = 'Humanities'; }); }
     // Science / Computer in IX-X are alternatives: students take one; both are listed so each section can drop the one it does not teach
     return out;
   }
   /** how many electives a section of this class and group takes */
   function electiveCount(cls, group) { if (['VI', 'VII', 'VIII'].includes(cls)) return 1; if (['IX', 'X'].includes(cls)) return group === 'Science' ? 0 : 2; if (['XI', 'XII'].includes(cls)) return group === 'General Education' || !group ? 3 : 2; return 0; }
-  return { forClass, timetableSubjects, electiveCount };
+  /** name shown for a subject (stored names never change) */
+  function label(s) { return ({ 'Advance Islamic Studies': 'Advance Islamic Studies (\u2068اسلامیات اختیاری\u2069)', 'Electrical Wiring': 'Electrical Wiring (Board subject)' })[s] || s; }
+  return { forClass, timetableSubjects, electiveCount, label, SH };
 })();

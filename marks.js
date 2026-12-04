@@ -196,7 +196,7 @@ BIND.marks = () => {
     const t1 = MK.t1of(c, d);
     $('#mlist').innerHTML = `<p class="muted">${st.length} students${d.offline ? ' · offline: showing what is on this phone' : ''}</p>${st.length ? (t1 ? pl(t1) : '') + pl(c.exam) : ''}
       <div class="list">${subs.map((x, k) => { const n = done(x); return `<div class="it tap" onclick="go('mksub',{k:${k}})"><div class="grow"><b>${esc(x.s)}</b><div class="sub">${x.kind === 'grade' ? 'graded A–D' : 'out of ' + x.max}${x.elective ? ' · elective' : ''}</div></div><span class="badge ${n === st.length && n ? 'o' : n ? 'w' : ''}">${n}/${st.length}</span><span class="chev">›</span></div>`; }).join('')}</div>
-      ${el.list.length ? `<label>${MK.req(c) ? 'Add the elective subject of this class (one is required)' : 'Add an elective / optional subject of this class'}</label><select id="mel">${opts(el.list.filter(x => !subs.some(s => s.s === x)), '', '— choose to add —')}</select>` : ''}
+      ${el.list.length ? `<label>${MK.req(c) ? 'Add the elective subject of this class (one is required)' : 'Add an elective / optional subject of this class'}</label><select id="mel">${opts(el.list.filter(x => !subs.some(s => s.s === x)).map(x => [x, SCHEME.label(x)]), '', '— choose to add —')}</select>` : ''}
       <div class="decide"><button class="btn" onclick="go('mresult')">Class result & result cards</button><button class="btn alt wideonly" onclick="go('mkgrid')">Enter as a grid</button><button class="btn alt" onclick="go('mpapers')">Exam papers</button></div>`;
     const m = $('#mel'); if (m) m.onchange = () => { if (!m.value) return; const k = 'mkx_' + S.emis + '|' + c.class + '|' + (c.group || ''); const x = LS.get(k, []); x.push([m.value, el.max]); LS.set(k, x); draw(); };
   };
