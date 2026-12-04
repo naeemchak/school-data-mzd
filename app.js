@@ -154,7 +154,10 @@ async function sync() {
       // server busy (queue full): the entry stays on the phone and goes again next minute; never shown as rejected (v4J.2)
       if (!x.ok && (x.busy || /lock timeout|server busy|too many simultaneous/i.test(x.error || ''))) { busy++; return; }
       done[x.client_id] = 1;
-      if (!x.ok) { const it = ob.find(o => o.client_id === x.client_id); errs.push({ label: it ? it.label : '', error: x.error, ts: new Date().toISOString() }); }
+      const it = ob.find(o => o.client_id === x.client_id);
+      if (!x.ok) errs.push({ label: it ? it.label : '', error: x.error, ts: new Date().toISOString() });
+      if (it && it.action === 'saveTimetable' && it.payload && it.payload.emis === S.emis) { const d = D();   // v4M.1: a refused timetable stays on the phone, marked not saved, with the reason
+        if (d && d.tt) { if (x.ok) d.tt._err = ''; else { d.tt._err = x.error; d.tt._dirty = true; } d.tt._edit = (d.tt._edit || 0) + 1; saveD(d); if (S.view === 'timetable' && BIND.timetable) render(); } }
     });
     S.busy = busy ? Date.now() : 0;
     { const rest = outbox().filter(o => !done[o.client_id]); S.unsaved = LS.set('outbox', rest) ? [] : (S.unsaved || []).filter(o => !done[o.client_id]); }
@@ -863,10 +866,13 @@ V.depart = arg => {
   <label>Reason *</label><select name="reason">${opts(reasons)}</select>
   <label>Effective date *</label><input type="date" name="date" value="${today()}">
   <label>Order No. and date <small class="muted">(required, except for death)</small></label><input name="order_no"><label>Remarks</label><input name="remark">
-  <p class="muted">For a transfer within the district, nothing is needed here: the receiving head brings the record across.</p>
+  <p class="muted" id="dsin">For a transfer within the district, nothing is needed here: the receiving head brings the record across.</p>
   <button class="btn warn full" id="ds">${deo ? 'Confirm' : 'Send to the DEO office'}</button></div>`;
 };
 BIND.depart = arg => {
+  const rs = $('#df [name=reason]'), hint = () => { const out = /outside District/.test(rs.value); $('#dsin').className = out ? 'msg w' : 'muted';
+    $('#dsin').innerHTML = out ? '<b>Only for a posting outside District Muzaffarabad.</b> A transfer to another school or office of this district is not leaving service: the receiving head enters it under Transfers, and the record moves when it is approved.' : 'For a transfer within the district, nothing is needed here: the receiving head brings the record across.'; };
+  rs.onchange = hint; hint();
   $('#ds').onclick = () => {
     const f = formData($('#df')); f.cnic = arg.cnic;
     if (!f.date) return toast('Give the effective date');
@@ -1682,6 +1688,7 @@ BIND.review = async x => {
     html = `<div class="kv2"><b>Employee</b><span>${esc(dp.name)}${e ? ', ' + esc(e.employee.own_designation || e.employee.designation) : ''}</span><b>Institution</b><span>${esc(x.inst)}</span>
       <b>Reason</b><span>${esc(dp.reason)}</span><b>With effect from</b><span>${esc(dmy(dp.date))}</span><b>Order</b><span>${esc(dp.order_no || '–')}</span><b>Remarks</b><span>${esc(dp.remark || '–')}</span>
       <b>Entered by</b><span>${esc(dp.entered_by)} on ${esc(dmy(String(dp.entered_on).slice(0, 10)))}</span>${e && e.employee.dob ? `<b>Date of birth</b><span>${esc(dmy(e.employee.dob))} (reaches 60 on ${esc(dmy((Number(e.employee.dob.slice(0, 4)) + 60) + e.employee.dob.slice(4)))})</span>` : ''}</div>
+      ${it.transfer ? `<div class="msg w"><b>Transfer within the district on record:</b> ${esc(it.transfer.text)}${it.transfer.done ? ' (completed)' : ' (in progress)'}. This is not leaving service. <b>Return</b> this report.</div>` : ''}
       <p class="muted">${dp.status ? 'Approve: the employee leaves the post from that date. Return: the report is not accepted and the employee stays.' : 'Entered before the DEO-only rule and already in effect. Approve: confirm it. Return: reinstate the employee on the post.'}</p>`;
   }
   if (x.sheet === 'Attachments') {

@@ -14,11 +14,23 @@
 const TTD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], TTP = { Mon: 8, Tue: 8, Wed: 8, Thu: 8, Fri: 5, Sat: 8 }, TT_SLOTS = 45;
 const TT = {
   get() { const d = D(); return (d && d.tt) || { sections: [], assignments: [], history: [], grid: [] }; },
-  set(v) { const d = D(); if (!d) return; d.tt = v; saveD(d); },
+  set(v, fromServer) { const d = D(); if (!d) return; if (!fromServer) v._edit = (v._edit || 0) + 1; d.tt = v; saveD(d); },
+  /** a timetable save of this institution still waiting on the phone to be sent */
+  pending() { return outbox().some(o => o.action === 'saveTimetable' && o.payload && o.payload.emis === S.emis); },
+  /** v4M.1: the server's copy never replaces work on the phone that is unsaved, still to be sent, or changed while the copy was downloading */
   async load(force) {
     if (!navigator.onLine || !S.emis) return;
-    const cur = TT.get(); if (!force && (cur.at && Date.now() - cur.at < 10 * 60e3 || cur._dirty)) return;
-    try { const j = await api('getTimetable', { emis: S.emis }); if (j.ok) TT.set({ sections: j.sections, assignments: j.assignments, history: j.history, grid: j.grid, at: Date.now() }); } catch (e) { }
+    const cur = TT.get(); if (cur._dirty || TT.pending()) return;
+    if (!force && cur.at && Date.now() - cur.at < 10 * 60e3) return;
+    const mark = cur._edit || 0, emis = S.emis;
+    try {
+      const j = await api('getTimetable', { emis }); if (!j.ok || S.emis !== emis) return;
+      const now = TT.get(); if (now._dirty || TT.pending() || (now._edit || 0) !== mark) return;
+      const sig = g => (g || []).map(x => [x.day, x.period, x.class, x.section || '', x.subject, x.teacher_id || ''].join('|')).sort().join(';');
+      const other = now.grid && now.grid.length && now._sent && sig(now.grid) !== sig(j.grid) && j.saved && j.saved.on;   // the copy on this phone was saved, and someone has saved a different one since
+      TT.set({ sections: j.sections, assignments: j.assignments, history: j.history, grid: j.grid, at: Date.now(), _edit: mark, _sent: 1,
+        _note: other ? 'The timetable saved by ' + j.saved.by + ' on ' + dmy(j.saved.on.slice(0, 10)) + j.saved.on.slice(10) + ' is shown. It replaced the copy on this phone.' : (now._note || '') }, true);
+    } catch (e) { }
   },
   /** teachers who can be given periods */
   teachers() {
@@ -188,7 +200,7 @@ const TT = {
     const assignments = []; secs.forEach(sec => TT.rows(sec).forEach(r => { if (r.periods || r.teacher_id) assignments.push({ class: sec.class, section: sec.section, subject: r.subject, teacher_id: r.teacher_id, teacher_name: TT.tname(r.teacher_id), periods: r.periods, combine: r.combine }); }));
     const pl = TT.placed(), cs = secs.map(sec => TT.compliance(sec, TT.rows(sec), v.grid.length ? pl : null)).filter(x => x != null);
     queue('saveTimetable', { emis: S.emis, date: today(), compliance: cs.length ? Math.round(cs.reduce((a, b) => a + b, 0) / cs.length) : null, sections: secs.map(s => ({ class: s.class, section: s.section, group: s.group, mg: s.mg || '', electives: (s.electives || []).concat(Object.keys(s.esets || {}).length ? [{ set: s.esets }] : []) })), assignments, grid: v.grid }, label || 'Timetable');
-    v._dirty = false; TT.set(v);
+    v._dirty = false; v._err = ''; v._note = ''; v._sent = 1; TT.set(v);
   }
 };
 
@@ -205,7 +217,11 @@ BIND.timetable = arg => {
     if (!secs.length) { $('#ttb').innerHTML = `<div class="card"><p class="muted">No classes yet. Enter enrolment or register the students first, or add a class here.</p>${addSecForm()}</div>`; bindAdd(); return; }
     if (!secs.some(s => s.key === secKey)) secKey = secs[0].key;
     const gone = TT.get().assignments.filter(a => a.teacher_id && !TT.teachers().some(t => t.id === a.teacher_id));
-    $('#ttnote').innerHTML = (TT.get()._dirty ? '<b>Changes not saved yet.</b> ' : '') + (gone.length ? `<span class="db-no">${gone.length} lesson${gone.length > 1 ? 's' : ''} of teachers who have left: to be reassigned.</span>` : '');
+    const tv = TT.get();
+    $('#ttnote').innerHTML = (tv._err ? `<span class="msg b" style="display:block"><b>Not saved: the server did not accept the timetable.</b> ${esc(tv._err)} Correct it and press Save timetable again.</span>` : '')
+      + (tv._note && !tv._dirty ? `<span class="msg w" style="display:block">${esc(tv._note)}</span>` : '')
+      + (TT.pending() ? '<b>Saved on the phone; still to be sent.</b> Keep the app open until the top shows ✓ Up to date. ' : '')
+      + (tv._dirty && !tv._err ? '<b>Changes not saved yet.</b> ' : '') + (gone.length ? `<span class="db-no">${gone.length} lesson${gone.length > 1 ? 's' : ''} of teachers who have left: to be reassigned.</span>` : '');
     ({ assign: drawAssign, grid: drawGrid, teachers: drawTeachers, results: drawResults })[tab](secs);
     // lessons saved without a section while the register has several sections: ask once where they belong
     const orf = TT.orphans(); if (orf.length && (tab === 'assign' || tab === 'grid')) $('#ttb').insertAdjacentHTML('afterbegin', orf.map(cls => `<div class="card"><div class="msg w">Lessons of Class ${esc(cls)} were saved without a section, but the register has sections ${esc(TT.regSections(cls).join(', '))}. Where do they belong?</div>
