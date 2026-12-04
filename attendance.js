@@ -161,7 +161,7 @@ BIND.satt = arg => {
   let mode = 'A';
   document.querySelectorAll('#smode button').forEach(b => b.onclick = () => { mode = b.dataset.m; document.querySelectorAll('#smode button').forEach(x => x.classList.toggle('on', x === b)); });
   const draw = () => {
-    $('#sg').innerHTML = kids.map(s => `<div class="it tap sk ${mark[s.adm_no] ? 'k' + mark[s.adm_no] : ''}" data-a="${esc(s.adm_no)}"><span class="roll">${esc(s.roll_no || '')}</span><div class="grow"><b>${esc(s.name)}</b><div class="sub">${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(s.adm_no)}</div></div><span class="kst">${mark[s.adm_no] === 'A' ? 'Absent' : mark[s.adm_no] === 'L' ? 'Leave' : mark[s.adm_no] === 'H' ? 'Half day' : 'Present'}</span></div>`).join('');
+    $('#sg').innerHTML = kids.map(s => `<div class="it tap sk ${mark[s.adm_no] ? 'k' + mark[s.adm_no] : ''}" data-a="${esc(s.adm_no)}"><span class="roll">${esc(s.roll_no || '')}</span><div class="grow"><b>${esc(s.name)}</b><div class="sub">${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(REG.num(s.adm_no))}</div></div><span class="kst">${mark[s.adm_no] === 'A' ? 'Absent' : mark[s.adm_no] === 'L' ? 'Leave' : mark[s.adm_no] === 'H' ? 'Half day' : 'Present'}</span></div>`).join('');
     const a = Object.values(mark).filter(x => x === 'A').length, l = Object.values(mark).filter(x => x === 'L').length, h = Object.values(mark).filter(x => x === 'H').length;
     $('#scnt').textContent = `${kids.length - a - l - h} present · ${a} absent · ${l} on leave${h ? ` · ${h} half day` : ''} · ${kids.length} in class`;
     // one tap marks the chosen status (Absent, Leave or Half day); a second tap makes the child present again

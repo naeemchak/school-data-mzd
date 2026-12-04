@@ -16,7 +16,7 @@ const BFORM_STATUS = ['Not issued yet', 'Applied', 'Not known'], FCNIC_STATUS = 
 const DOCS = ['B-Form copy', "Father's CNIC copy", 'School leaving certificate', 'Previous result card', 'Photographs'];
 const IMPORT_COLS = [['adm_no', 'Admission No.*'], ['adm_date', 'Date of admission* (YYYY-MM-DD)'], ['name', 'Student name*'], ['name_ur', 'Name in Urdu'], ['father_name', "Father's name*"], ['father_name_ur', "Father's name in Urdu"],
   ['gender', 'Gender* (Male/Female)'], ['dob', 'Date of birth* (YYYY-MM-DD)'], ['class', 'Class* (ECE, I … XII or 1 … 12)'], ['section', 'Section'], ['roll_no', 'Roll No.'], ['bform', 'B-Form No.'], ['bform_status', 'If no B-Form: Not issued yet / Applied / Not known'], ['father_cnic', "Father's CNIC"], ['father_cnic_status', 'If no CNIC: Father deceased / Not available / Not known'], ['mobile', 'Mobile'],
-  ['religion', 'Religion'], ['address', 'Address'], ['uc', 'Union council'], ['orphan', 'Orphan (Yes/No)'], ['disability', 'Disability'], ['prev_school', 'Previous school (if any)'], ['refugee', '1989 refugee (Yes/No)'], ['refugee_card', 'Refugee card No.']];
+  ['religion', 'Religion'], ['address', 'Address'], ['uc', 'Union council'], ['orphan', 'Orphan (Yes/No)'], ['disability', 'Disability'], ['prev_school', 'Previous school (if any)'], ['refugee', '1989 refugee (Yes/No)'], ['refugee_card', 'Refugee card No.'], ['adm_reg', 'Register (Primary / Middle / High / Higher Secondary; blank = by class)']];
 
 /* ---------- local register cache (per institution, inside D()) ---------- */
 const REG = {
@@ -28,7 +28,17 @@ const REG = {
     try { const j = await api('getRegister', { emis: S.emis, left: 1 }); if (j.ok) { j.at = Date.now(); REG.set(j); } } catch (e) { }
   },
   students() { const r = REG.get(); return r ? r.students : []; },
-  nextAdm() { const n = REG.students().concat((REG.get() || {}).left || []).map(s => parseInt(String(s.adm_no).replace(/\D.*$/, ''), 10)).filter(x => isFinite(x)); return n.length ? String(Math.max.apply(null, n) + 1) : ''; },
+  /* separate admission registers (v4M): stored key "M-968"; the school sees and prints the bare number with the register named */
+  RN: { P: 'Primary', M: 'Middle', H: 'High', HS: 'Higher Secondary' }, RF: { P: 'ECE', M: 'VI', H: 'IX', HS: 'XI' },
+  allowed() { const i = inst() || {}; return ((S.boot && S.boot.meta.regsByLevel) || {})[i.level] || { Primary: ['P'], Middle: ['P', 'M'], High: ['P', 'M', 'H'], 'Higher Secondary': ['P', 'M', 'H', 'HS'] }[i.level] || ['P']; },
+  regs() { const i = inst() || {}, ok = REG.allowed(), k = ['P', 'M', 'H', 'HS'].filter(c => ok.includes(c) && String(i.registers || '').split(',').includes(c)); return k.length > 1 ? k : []; },
+  regOf(cls) { const kept = REG.regs(); if (!kept.length || !cls) return ''; let r = kept[0]; kept.forEach(c => { if (CLASSES.indexOf(REG.RF[c]) <= CLASSES.indexOf(cls)) r = c; }); return r; },
+  split(k) { const m = /^(P|M|H|HS)-(.+)$/.exec(String(k || '')); return m ? { reg: m[1], num: m[2] } : { reg: '', num: String(k || '') }; },
+  num(k) { return REG.split(k).num; },
+  key(num, reg) { return reg ? reg + '-' + num : num; },
+  show(k) { const a = REG.split(k); return a.num + (a.reg ? ' (' + REG.RN[a.reg] + ')' : ''); },
+  long(k) { const a = REG.split(k); return a.num + (a.reg ? ', ' + REG.RN[a.reg] + ' section register' : ''); },
+  nextAdm(reg) { const n = REG.students().concat((REG.get() || {}).left || []).filter(s => REG.split(s.adm_no).reg === (reg || '') && !/^(DEL|X-)/.test(s.adm_no)).map(s => parseInt(REG.num(s.adm_no).replace(/\D.*$/, ''), 10)).filter(x => isFinite(x)); return n.length ? String(Math.max.apply(null, n) + 1) : ''; },
   /** apply a local change at once so the list is right before the sync */
   put(s) { const r = REG.get() || { students: [], left: [], exists: true }; const i = r.students.findIndex(x => x.adm_no === s.adm_no); if (i >= 0) r.students[i] = Object.assign(r.students[i], s); else r.students.push(s); r.exists = true; REG.set(r); },
   remove(adm_no, upd) { const r = REG.get(); if (!r) return; const i = r.students.findIndex(x => x.adm_no === adm_no); if (i >= 0) { const s = Object.assign(r.students[i], upd, { status: 'Left' }); r.students.splice(i, 1); (r.left = r.left || []).push(s); REG.set(r); } },
@@ -61,6 +71,7 @@ V.students = () => {
       <div class="it tap" onclick="go('slc')"><div class="grow"><b>Receive a student from another school</b><div class="sub">By the leaving certificate number</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('simport')"><div class="grow"><b>Upload students from an Excel sheet</b><div class="sub">For first-time registration of the whole roll</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sleft')"><div class="grow"><b>Students who left</b><div class="sub">${((r || {}).left || []).length} in the last 3 years</div></div><span class="chev">›</span></div>
+      <div class="it tap" onclick="go('sregs')"><div class="grow"><b>Admission registers kept</b><div class="sub">${REG.regs().length ? REG.regs().map(c => REG.RN[c]).join(', ') + ': separate number series' : 'One register for all classes'}</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sprint',{blank:1})"><div class="grow"><b>Print blank admission form</b><div class="sub">For parents to fill by hand</div></div><span class="chev">›</span></div>
     </div></div>`;
 };
@@ -71,10 +82,10 @@ BIND.students = () => {
     const classes = CLASSES.filter(c => all.some(s => s.class === c));
     $('#scls').innerHTML = `<button class="${cls === '' ? 'on' : ''}" data-c="">All ${all.length}</button>` + classes.map(c => `<button class="${cls === c ? 'on' : ''}" data-c="${c}">${c} <small>${all.filter(s => s.class === c).length}</small></button>`).join('');
     $('#scls').querySelectorAll('button').forEach(b => b.onclick = () => { cls = b.dataset.c; LS.set('s_cls_' + S.emis, cls); draw(); });
-    const list = all.filter(s => (!cls || q || s.class === cls) && (!q || (s.name + ' ' + s.father_name + ' ' + s.adm_no + ' ' + (s.roll_no || '')).toLowerCase().includes(q)));
+    const list = all.filter(s => (!cls || q || s.class === cls) && (!q || (s.name + ' ' + s.father_name + ' ' + REG.num(s.adm_no) + ' ' + (s.roll_no || '')).toLowerCase().includes(q)));
     if ($('#scount')) $('#scount').innerHTML = `${all.length} enrolled · ${all.filter(s => s.gender !== 'Female').length} boys · ${all.filter(s => s.gender === 'Female').length} girls · ${all.filter(s => s.bform).length} with B-Form · <a href="#" onclick="go('missing');return false">${all.filter(s => STU.missing(s).length).length} with details missing</a>`;
     $('#sl').innerHTML = list.slice(0, 400).map(s => `<div class="it tap" onclick="go('student',{mode:'edit',adm_no:'${esc(s.adm_no)}'})"><div class="grow"><b>${esc(s.name)}</b> <span class="muted">${rel(s.gender)} ${esc(s.father_name)}</span>
-      <div class="sub">Adm. ${esc(s.adm_no)} · Class ${esc(s.class)}${s.section ? '-' + esc(s.section) : ''}${s.roll_no ? ' · Roll ' + esc(s.roll_no) : ''}${s.name_ur ? ' · <span class="ur2">' + esc(s.name_ur) + '</span>' : ''}</div></div>
+      <div class="sub">Adm. ${esc(REG.show(s.adm_no))} · Class ${esc(s.class)}${s.section ? '-' + esc(s.section) : ''}${s.roll_no ? ' · Roll ' + esc(s.roll_no) : ''}${s.name_ur ? ' · <span class="ur2">' + esc(s.name_ur) + '</span>' : ''}</div></div>
       ${s._pending ? '<span class="badge w">Sending</span>' : ''}<span class="chev">›</span></div>`).join('') || (all.length ? '<p class="muted">No match.</p>' : '');
   };
   $('#sq').oninput = draw; draw();
@@ -85,7 +96,7 @@ BIND.students = () => {
 V.student = arg => {
   const d = D(); if (!d) return noData();
   const isNew = arg.mode === 'new';
-  const s = isNew ? Object.assign({ adm_no: REG.nextAdm(), adm_date: today(), gender: '', religion: 'Islam', nationality: 'Pakistani', prev_type: PREV_TYPES[0], orphan: 'No', disability: 'None', class: '' }, arg.prefill || {})
+  const s = isNew ? Object.assign({ adm_no: '', adm_date: today(), gender: '', religion: 'Islam', nationality: 'Pakistani', prev_type: PREV_TYPES[0], orphan: 'No', disability: 'None', class: '' }, arg.prefill || {})
     : (REG.students().find(x => x.adm_no === arg.adm_no) || ((REG.get() || {}).left || []).find(x => x.adm_no === arg.adm_no));
   if (!s) return '<div class="card"><p class="muted">Student not found in the register on this phone.</p></div>';
   const left = s.status === 'Left';
@@ -98,9 +109,11 @@ V.student = arg => {
     ${left ? `<div class="msg w">Left on ${esc(dmy(s.left_date))} — ${esc(s.left_reason)}${s.left_detail ? ' (' + esc(s.left_detail) + ')' : ''}${s.slc_no ? ' · SLC No. ' + esc(s.slc_no) : ''}. Record is read-only.</div>` : ''}
     <fieldset ${left ? 'disabled' : ''}>
     <h3>Admission</h3>
-    <div class="row"><div>${isNew || left ? f('adm_no', 'Admission No. *', isNew ? '' : 'readonly') + `<small class="muted">${isNew ? 'Continues the school register' : ''}</small>`
-      : `<label>Admission No. *</label><div style="display:flex;gap:6px;align-items:center"><input name="adm_no" value="${esc(s.adm_no)}" readonly style="flex:1;min-width:0"><button type="button" class="btn alt sm" id="sfixb" onclick="go('sfix',{adm_no:'${esc(s.adm_no)}'})">Correct</button></div><small class="muted">Wrong number, or entered by mistake? Tap Correct.</small>`}</div><div>${f('adm_date', 'Date of admission *', 'type="date"')}</div></div>
+    <div class="row"><div>${isNew ? `<label>Admission No. *</label><input name="adm_no" value="" inputmode="text" autocomplete="off"><small class="muted" id="sregw">Continues the school register</small>`
+      : left ? `<label>Admission No.</label><input value="${esc(REG.show(s.adm_no))}" readonly><input type="hidden" name="adm_no" value="${esc(s.adm_no)}">`
+      : `<label>Admission No. *</label><div style="display:flex;gap:6px;align-items:center"><input value="${esc(REG.show(s.adm_no))}" readonly style="flex:1;min-width:0"><input type="hidden" name="adm_no" value="${esc(s.adm_no)}"><button type="button" class="btn alt sm" id="sfixb" onclick="go('sfix',{adm_no:'${esc(s.adm_no)}'})">Correct</button></div><small class="muted">Wrong number, or entered by mistake? Tap Correct.</small>`}</div><div>${f('adm_date', 'Date of admission *', 'type="date"')}</div></div>
     <div class="row"><div>${sel('class', 'Class *', classes, '— choose —')}</div><div>${f('section', 'Section')}</div><div>${f('roll_no', 'Roll No.')}</div></div>
+    <div id="snewbox" class="msg n" hidden><b id="snewt"></b><label>New admission No. in that register *</label><input id="snew" inputmode="text" autocomplete="off"></div>
     ${['High', 'Higher Secondary'].includes(lv) ? f('group', 'Group / electives (IX–XII)') : ''}
     <h3>Student</h3>
     <label>Boy or girl *</label><input type="hidden" name="gender" value="${esc(s.gender || '')}">
@@ -143,11 +156,25 @@ BIND.student = arg => {
   $('#docs').querySelectorAll('button').forEach(b => b.onclick = () => b.classList.toggle('on'));
   $('#gsel').querySelectorAll('button').forEach(b => b.onclick = () => { q('gender').value = b.dataset.v; $('#gsel').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('#gsel').classList.remove('need'); });
   const cnicFmt = v => { const d = v.replace(/\D/g, ''); return d.length === 13 ? d.slice(0, 5) + '-' + d.slice(5, 12) + '-' + d.slice(12) : v.trim(); };
+  // registers (v4M): the class decides the register; a new admission suggests the next number in it, a move into the next section asks for a new number
+  const isNewF = arg.mode === 'new', orig = isNewF ? null : REG.split(q('adm_no').value);
+  let sugg = '';
+  const regUi = () => { const cls = q('class').value, reg = REG.regOf(cls);
+    if (isNewF) { const nx = REG.nextAdm(reg); if (!q('adm_no').value || q('adm_no').value === sugg) { q('adm_no').value = nx; sugg = nx; }
+      if ($('#sregw')) $('#sregw').textContent = reg ? 'In the ' + REG.RN[reg] + ' register' + (nx ? ' (next free: ' + nx + ')' : ': write the number from the paper register') : 'Continues the school register'; return; }
+    const cross = !!reg && orig && orig.reg !== reg && (REG.students().find(x => x.adm_no === arg.adm_no) || {}).status !== 'Left';
+    $('#snewbox').hidden = !cross;
+    if (cross) { $('#snewt').textContent = 'Class ' + cls + ' is written in the ' + REG.RN[reg] + ' register. The student is admitted there under a new number; the old number ' + orig.num + ' stays in the record.'; if (!$('#snew').value) $('#snew').value = REG.nextAdm(reg); } };
+  q('class').addEventListener('change', regUi); regUi();
   form.onsubmit = e => {
     e.preventDefault();
     const s = {}; form.querySelectorAll('[name]').forEach(el => { s[el.name] = el.value.trim(); });
     s.docs = [...$('#docs').querySelectorAll('button.on')].map(b => b.dataset.v).join(', ');
     s.name = s.name.toUpperCase().replace(/\s+/g, ' '); s.father_name = s.father_name.toUpperCase().replace(/\s+/g, ' '); s.adm_no = s.adm_no.toUpperCase();
+    if (isNewF && s.adm_no) { if (!/^\d{1,6}[A-Z\-\/]?\d{0,4}$/.test(s.adm_no)) return toast('Admission No.: the number from the register (digits, optionally with a suffix)'); s.adm_reg = REG.regOf(s.class); s.adm_no = REG.key(s.adm_no, s.adm_reg); }
+    let newAdm = '';
+    if (!$('#snewbox').hidden) { newAdm = $('#snew').value.trim().toUpperCase(); if (!/^\d{1,6}[A-Z\-\/]?\d{0,4}$/.test(newAdm)) return toast('Write the new admission number in the ' + REG.RN[REG.regOf(s.class)] + ' register');
+      const nk = REG.key(newAdm, REG.regOf(s.class)); if (REG.students().concat((REG.get() || {}).left || []).some(x => x.adm_no === nk)) return toast('Admission No. ' + REG.show(nk) + ' is already used'); newAdm = nk; }
     s.bform = cnicFmt(s.bform); s.father_cnic = cnicFmt(s.father_cnic);
     if (!s.gender) { $('#gsel').classList.add('need'); $('#gsel').scrollIntoView({ block: 'center' }); return toast('Choose boy or girl'); }
     for (const k of ['adm_no', 'adm_date', 'name', 'father_name', 'dob', 'class']) if (!s[k]) return toast('Please fill: ' + q(k).previousElementSibling.textContent.replace(' *', ''));
@@ -164,12 +191,13 @@ BIND.student = arg => {
     if (s.refugee !== 'Yes') s.refugee_card = '';
     const isNew = arg.mode === 'new';
     if (isNew) {
-      if (REG.students().some(x => x.adm_no === s.adm_no)) return toast('Admission No. ' + s.adm_no + ' is already in the register');
+      if (REG.students().some(x => x.adm_no === s.adm_no)) return toast('Admission No. ' + REG.show(s.adm_no) + ' is already in the register');
       const dup = REG.students().find(x => x.name === s.name && x.father_name === s.father_name && x.dob === s.dob);
-      if (dup && !form.dataset.force) { form.dataset.force = '1'; return toast('Same name, father and date of birth as Adm. ' + dup.adm_no + '. Press again if this is a different child.'); }
+      if (dup && !form.dataset.force) { form.dataset.force = '1'; return toast('Same name, father and date of birth as Adm. ' + REG.show(dup.adm_no) + '. Press again if this is a different child.'); }
     }
-    queue('saveStudent', { emis: S.emis, mode: isNew ? 'new' : 'edit', student: s, force: form.dataset.force ? 1 : 0 }, (isNew ? 'Admission: ' : 'Student: ') + s.name);
+    queue('saveStudent', Object.assign({ emis: S.emis, mode: isNew ? 'new' : 'edit', student: s, force: form.dataset.force ? 1 : 0 }, newAdm ? { new_adm_no: REG.num(newAdm) } : {}), (isNew ? 'Admission: ' : 'Student: ') + s.name);
     REG.put(Object.assign({ status: 'Enrolled', _pending: 1 }, s));
+    if (newAdm) { const r = REG.get(); const x = r.students.find(y => y.adm_no === s.adm_no); if (x) { x.adm_history = (x.adm_history ? x.adm_history + '; ' : '') + REG.show(s.adm_no) + ' until ' + dmy(today()); x.adm_no = newAdm; } REG.set(r); }
     toast(isNew ? 'Admitted' : 'Saved'); back();
   };
 };
@@ -177,13 +205,14 @@ BIND.student = arg => {
 /* ---------- correcting a new record ---------- */
 V.sfix = arg => {
   const s = REG.students().find(x => x.adm_no === arg.adm_no); if (!s) return '<div class="card"><p class="muted">Not found.</p></div>';
-  const head = `<div class="card"><h2>Correct a record</h2><p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(s.adm_no)} · Class ${esc(s.class)}</p>`;
+  const head = `<div class="card"><h2>Correct a record</h2><p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(REG.show(s.adm_no))} · Class ${esc(s.class)}</p>`;
   if (!REG.isNewRec(s)) return head + `<div class="msg w">This student was entered more than 30 days ago, so the school can no longer change the admission number or remove the entry.
     Ask the supervising officer (AEO for primary schools, DDEO for middle schools, DEO office for high schools). The officer can correct it from their own login.</div></div>`;
   const rule = role() !== 'SCHOOL' ? 'Officers can correct any record of their schools.' : today() <= REG.FIX_UNTIL ? 'Schools can correct any record until 31-01-2027. After that, only within 30 days of entering the student.' : 'Allowed within 30 days of entering the student. After that, ask the supervising officer.';
   return head + `<p class="muted">${rule} Every correction is noted on the record.</p></div>
     <form id="fxa" class="card"><h3>Wrong admission number</h3><p class="muted">Write the number as it is in the admission register. It must not be used by another student. Attendance, marks and result decisions already entered move to the new number.</p>
       <label>Correct Admission No.</label><input name="nw" value="" inputmode="text" autocomplete="off">
+      ${REG.regs().length ? `<label>Register</label><select name="rg">${opts(REG.regs().map(c => [c, REG.RN[c] + ' register']), REG.split(s.adm_no).reg)}</select>` : ''}
       <div class="decide"><button class="btn">Change number</button></div></form>
     <form id="fxr" class="card"><h3>Entered by mistake</h3><p class="muted">For a wrong child or a duplicate entry. The record is removed from the register and the class; it is <b>not</b> counted as leaving or dropout, and its admission number becomes free. A student who actually left school is recorded with “Record leaving” instead.</p>
       <label>What was the mistake?</label><input name="why" placeholder="e.g. duplicate of Adm. 512">
@@ -191,23 +220,51 @@ V.sfix = arg => {
 };
 BIND.sfix = arg => {
   if (!$('#fxa')) return;
-  $('#fxa').onsubmit = e => { e.preventDefault(); const nw = $('#fxa').querySelector('[name=nw]').value.trim().toUpperCase();
-    if (!/^\d{1,6}[A-Z\-\/]?\d{0,4}$/.test(nw)) return toast('Admission No.: digits, optionally with a suffix');
+  $('#fxa').onsubmit = e => { e.preventDefault(); const num = $('#fxa').querySelector('[name=nw]').value.trim().toUpperCase(), rg = $('#fxa').querySelector('[name=rg]'), reg = rg ? rg.value : REG.split(arg.adm_no).reg;
+    if (!/^\d{1,6}[A-Z\-\/]?\d{0,4}$/.test(num)) return toast('Admission No.: digits, optionally with a suffix');
+    const nw = REG.key(num, reg);
     if (nw === arg.adm_no) return toast('That is the same number');
-    if (REG.students().concat((REG.get() || {}).left || []).some(x => x.adm_no === nw)) return toast('Admission No. ' + nw + ' is already used in the register');
-    queue('changeAdmNo', { emis: S.emis, adm_no: arg.adm_no, new_adm_no: nw }, 'Adm. No. ' + arg.adm_no + ' → ' + nw);
+    if (REG.students().concat((REG.get() || {}).left || []).some(x => x.adm_no === nw)) return toast('Admission No. ' + REG.show(nw) + ' is already used in the register');
+    queue('changeAdmNo', { emis: S.emis, adm_no: arg.adm_no, new_adm_no: num, new_reg: reg }, 'Adm. No. ' + REG.show(arg.adm_no) + ' → ' + REG.show(nw));
     const r = REG.get(); const x = r.students.find(y => y.adm_no === arg.adm_no); if (x) x.adm_no = nw; REG.set(r);
-    toast('Admission No. changed to ' + nw); S.stack.pop(); back(); };
+    toast('Admission No. changed to ' + REG.show(nw)); S.stack.pop(); back(); };
   $('#fxr').onsubmit = e => { e.preventDefault(); if (!confirm('Remove this entry from the register? It will not be counted as leaving.')) return;
     queue('removeStudent', { emis: S.emis, adm_no: arg.adm_no, remark: $('#fxr').querySelector('[name=why]').value.trim() }, 'Removed (entered by mistake): ' + arg.adm_no);
     const r = REG.get(); r.students = r.students.filter(y => y.adm_no !== arg.adm_no); REG.set(r);
     toast('Removed'); S.stack.pop(); back(); };
 };
 
+/* ---------- admission registers kept (v4M) ---------- */
+V.sregs = () => {
+  const ok = REG.allowed(), kept = REG.regs();
+  if (ok.length < 2) return `<div class="card"><h2>Admission registers</h2><p class="muted">A primary school keeps one admission register for all its classes.</p></div>`;
+  return `<div class="card"><h2>Admission registers kept</h2>
+    <p class="muted">Tick the registers this school keeps on paper. Each has its own number series, so the same number (for example 968) may appear once in each. When a student moves up into the next register (for example from Class V to VI), the student is admitted there under a new number; the old number stays in the record. Printed forms show the number and name the register.</p>
+    <div class="chips" id="rgc">${ok.map(c => `<button type="button" data-v="${c}" class="${kept.includes(c) || (!kept.length && c === 'P') ? 'on' : ''}">${REG.RN[c]} <small>(from ${REG.RF[c]})</small></button>`).join('')}</div>
+    <p class="muted">Classes of a register not ticked are written in the register below it. Tick only Primary for one register for all classes.</p>
+    <div class="decide"><button class="btn" id="rgs">Save</button></div><div id="rgm"></div></div>`;
+};
+BIND.sregs = () => {
+  if (!$('#rgs')) return;
+  $('#rgc').querySelectorAll('button').forEach(b => b.onclick = () => b.classList.toggle('on'));
+  $('#rgs').onclick = async () => {
+    if (!navigator.onLine) return toast('Needs internet: existing admission numbers are converted on the server');
+    const regs = [...$('#rgc').querySelectorAll('button.on')].map(b => b.dataset.v);
+    if (!confirm('Save the registers? Students already entered will be placed in the register of their present class, and their marks and attendance follow.')) return;
+    $('#rgs').disabled = true; $('#rgm').innerHTML = '<p class="muted">Saving and converting…</p>';
+    try { const j = await api('saveRegisters', { emis: S.emis, registers: regs });
+      if (!j.ok) { $('#rgm').innerHTML = `<div class="msg b">${esc(j.error)}</div>`; $('#rgs').disabled = false; return; }
+      const d = D(); if (d && d.inst) { d.inst.registers = j.registers; saveD(d); } const bi = (S.boot.institutions || []).find(x => x.emis === S.emis); if (bi) bi.registers = j.registers;
+      await REG.refresh(true);
+      $('#rgm').innerHTML = `<div class="msg o">Saved. ${j.converted ? j.converted + ' admission numbers placed in their registers: ' + Object.keys(j.by).map(k => j.by[k] + ' ' + (REG.RN[k] || 'one register')).join(', ') + '. Check the student list: where a number belongs to another register, open the student and tap Correct.' : 'No numbers needed converting.'}</div>`;
+    } catch (e) { $('#rgm').innerHTML = '<div class="msg b">Could not reach the server. Try again.</div>'; $('#rgs').disabled = false; }
+  };
+};
+
 /* ---------- leaving ---------- */
 V.withdraw = arg => {
   const s = REG.students().find(x => x.adm_no === arg.adm_no); if (!s) return '<div class="card"><p class="muted">Not found.</p></div>';
-  return `<form id="wf" class="card"><h2>Record leaving</h2><p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(s.adm_no)} · Class ${esc(s.class)}</p>
+  return `<form id="wf" class="card"><h2>Record leaving</h2><p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(REG.show(s.adm_no))} · Class ${esc(s.class)}</p>
     <label>Date of leaving *</label><input name="left_date" type="date" value="${today()}" required>
     <label>Reason *</label><select name="left_reason">${opts(LEFT_REASONS, '', '— choose —')}</select>
     <div id="wdrop" hidden><label>Dropout reason *</label><select name="dropout">${opts(DROPOUT_REASONS, '', '— choose —')}</select></div>
@@ -225,25 +282,26 @@ BIND.withdraw = arg => {
     const detail = reason === 'Dropped out' ? q('dropout').value : reason === 'Transferred to another school' ? q('left_to_school').value : q('left_other').value;
     if (reason === 'Dropped out' && !detail) return toast('Choose the dropout reason');
     const p = { emis: S.emis, adm_no: arg.adm_no, left_date: q('left_date').value, left_reason: reason, left_detail: detail, left_to_school: reason === 'Transferred to another school' ? detail : '', issue_slc: q('issue_slc').checked ? 1 : 0 };
-    queue('withdrawStudent', p, 'Left: ' + arg.adm_no);
+    queue('withdrawStudent', p, 'Left: ' + REG.show(arg.adm_no));
     REG.remove(arg.adm_no, { left_date: p.left_date, left_reason: reason, left_detail: detail, slc_no: p.issue_slc ? 'pending' : '' });
     toast(p.issue_slc ? 'Recorded. The SLC number appears after sending.' : 'Recorded'); S.stack.pop(); back();
   };
 };
 
 V.sleft = () => { const l = ((REG.get() || {}).left || []).slice().sort((a, b) => b.left_date < a.left_date ? -1 : 1);
-  return `<div class="card"><h2>Students who left</h2>${l.length ? `<div class="list">${l.map(s => `<div class="it tap" onclick="go('student',{mode:'edit',adm_no:'${esc(s.adm_no)}'})"><div class="grow"><b>${esc(s.name)}</b> <span class="muted">${rel(s.gender)} ${esc(s.father_name)}</span><div class="sub">Adm. ${esc(s.adm_no)} · left class ${esc(s.left_class || s.class)} on ${esc(dmy(s.left_date))} · ${esc(s.left_reason)}${s.left_detail ? ' (' + esc(s.left_detail) + ')' : ''}${s.slc_no ? ' · SLC ' + esc(s.slc_no) : ''}</div></div><span class="chev">›</span></div>`).join('')}</div>` : '<p class="muted">None recorded.</p>'}</div>`; };
+  return `<div class="card"><h2>Students who left</h2>${l.length ? `<div class="list">${l.map(s => `<div class="it tap" onclick="go('student',{mode:'edit',adm_no:'${esc(s.adm_no)}'})"><div class="grow"><b>${esc(s.name)}</b> <span class="muted">${rel(s.gender)} ${esc(s.father_name)}</span><div class="sub">Adm. ${esc(REG.show(s.adm_no))} · left class ${esc(s.left_class || s.class)} on ${esc(dmy(s.left_date))} · ${esc(s.left_reason)}${s.left_detail ? ' (' + esc(s.left_detail) + ')' : ''}${s.slc_no ? ' · SLC ' + esc(s.slc_no) : ''}</div></div><span class="chev">›</span></div>`).join('')}</div>` : '<p class="muted">None recorded.</p>'}</div>`; };
 
 /* ---------- receive by SLC ---------- */
-V.slc = () => `<div class="card"><h2>Receive a student</h2><p class="muted">For a child coming from another government school in the district that uses this register. Enter that school and the leaving certificate number; the record is copied and only the class and admission number are needed.</p>
+V.slc = () => `<div class="card"><h2>Receive a student</h2><p class="muted">For a child coming from another government school in the district that uses this register. Enter that school, the leaving certificate number and the child's date of birth as written on the certificate. The record is copied; the class, admission number and the parent's contact details are then filled in.</p>
   <label>Previous school</label><select id="slcs">${opts((S.boot.directory || S.boot.institutions || []).filter(i => i.level !== 'Office' && i.emis !== S.emis).map(i => [i.emis, i.name + ' (' + i.emis + ')']), '', '— choose —')}</select>
   <label>SLC No.</label><input id="slcn" inputmode="numeric">
+  <label>Date of birth (as on the certificate)</label><input id="slcd" type="date">
   <button class="btn" id="slcb">Find</button><p class="muted" id="slcm"></p>
   <p class="muted">If the previous school is not on the list or is private, use <b>+ Admit</b> and fill the previous-schooling section by hand.</p></div>`;
 BIND.slc = () => { $('#slcb').onclick = async () => {
-  if (!navigator.onLine) return toast('Needs internet'); const prev_emis = $('#slcs').value, slc_no = $('#slcn').value.trim(); if (!prev_emis || !slc_no) return toast('Choose the school and enter the SLC number');
+  if (!navigator.onLine) return toast('Needs internet'); const prev_emis = $('#slcs').value, slc_no = $('#slcn').value.trim(), dob = $('#slcd').value; if (!prev_emis || !slc_no || !dob) return toast('Choose the school, and enter the SLC number and the date of birth');
   $('#slcm').textContent = 'Looking up…';
-  try { const j = await api('findBySlc', { prev_emis, slc_no }); if (!j.ok) { $('#slcm').textContent = j.error; return; }
+  try { const j = await api('findBySlc', { prev_emis, slc_no, dob }); if (!j.ok) { $('#slcm').textContent = j.error; return; }
     const pre = Object.assign({}, j.student); delete pre.left_class; delete pre.left_date; delete pre.left_reason; delete pre.slc_no; delete pre.slc_date;
     pre.class = CLASSES[Math.min(CLASSES.length - 1, CLASSES.indexOf(j.student.left_class) + 1)] || ''; pre.adm_date = today();
     S.stack.pop(); go('student', { mode: 'new', prefill: pre });
@@ -261,7 +319,7 @@ BIND.simport = () => {
     let rows;
     try { rows = /\.xlsx?$/i.test(file.name) ? await STU.readXlsx(file) : STU.parseCsv(await file.text()); } catch (e) { return toast('Could not read the file: ' + e.message); }
     const have = {}; REG.students().forEach(s => { have[s.adm_no] = 1; });
-    const probs = rows.map((r, k) => { const m = []; ['adm_no', 'adm_date', 'name', 'father_name', 'gender', 'dob', 'class'].forEach(c => { if (!r[c]) m.push(c.replace('_', ' ')); }); if (r.adm_no && have[String(r.adm_no).toUpperCase()]) m.push('already in register');
+    const probs = rows.map((r, k) => { const m = []; ['adm_no', 'adm_date', 'name', 'father_name', 'gender', 'dob', 'class'].forEach(c => { if (!r[c]) m.push(c.replace('_', ' ')); }); if (r.adm_no) { const rgv = String(r.adm_reg || '').trim().toLowerCase().replace(/\s*register$/, ''), rg = REG.regs().find(c => c.toLowerCase() === rgv || REG.RN[c].toLowerCase() === rgv) || REG.regOf(r.class); if (have[REG.key(String(r.adm_no).toUpperCase(), rg)]) m.push('already in register' + (rg ? ' (' + REG.RN[rg] + ')' : '')); }
       if (/^\?/.test(r.class || '')) m.push('class not understood: ' + r.class.slice(1) + ' (write I–XII or 1–12, or ECE)');
       [['adm_date', 'date of admission'], ['dob', 'date of birth']].forEach(([c, l]) => { if (/^\?/.test(r[c] || '')) m.push(l + ' not understood: ' + r[c].slice(1) + ' (write as 2018-03-05)'); });
       if (r.mobile && !/^0\d{10}$/.test(r.mobile)) m.push('mobile should be 11 digits, e.g. 03001234567'); return m.length ? { row: k + 2, adm_no: r.adm_no, name: r.name, error: m.join(', ') } : null; }).filter(Boolean);
@@ -285,12 +343,16 @@ BIND.simport = () => {
 };
 const STU = {
   template() {
-    const head = IMPORT_COLS.map(c => c[1]); const ex = ['EXAMPLE – delete this row', '2024-04-01', 'MUHAMMAD AHMAD', 'محمد احمد', 'ABDUL RASHID', 'عبدالرشید', 'Male', '2018-03-15', 'I', 'A', '1', '34601-1234567-1', '34601-7654321-1', '03001234567', 'Islam', 'Mohallah …, village …', '', 'No', 'None', '', 'No', ''];
+    const head = IMPORT_COLS.map(c => c[1]);
+    // the example row is built by column name, so it always lines up with the headings
+    const EX = { adm_no: 'EXAMPLE – delete this row', adm_date: '2024-04-01', name: 'MUHAMMAD AHMAD', name_ur: 'محمد احمد', father_name: 'ABDUL RASHID', father_name_ur: 'عبدالرشید', gender: 'Male', dob: '2018-03-15', class: 'I', section: 'A', roll_no: '1',
+      bform: '34601-1234567-1', father_cnic: '34601-7654321-1', mobile: '03001234567', religion: 'Islam', address: 'Mohallah …, village …', orphan: 'No', disability: 'None', refugee: 'No' };
+    const ex = IMPORT_COLS.map(c => EX[c[0]] || '');
     const q = v => '"' + String(v).replace(/"/g, '""') + '"';
     const csv = '﻿' + [head.map(q).join(','), ex.map(q).join(',')].join('\r\n') + '\r\n';
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'Students_' + S.emis + '.csv'; a.click();
   },
-  mapHead(h) { const k = String(h || '').trim().toLowerCase(); const hit = IMPORT_COLS.find(c => c[1].toLowerCase() === k || c[0] === k || c[1].toLowerCase().split('*')[0].trim() === k.split('*')[0].split('(')[0].trim()); return hit ? hit[0] : null; },
+  mapHead(h) { const k = String(h || '').trim().toLowerCase(); if (k === 'register') return 'adm_reg'; const hit = IMPORT_COLS.find(c => c[1].toLowerCase() === k || c[0] === k || c[1].toLowerCase().split('*')[0].trim() === k.split('*')[0].split('(')[0].trim()); return hit ? hit[0] : null; },
   parseCsv(text) {
     const lines = []; let row = [], cell = '', q = false; text = text.replace(/^﻿/, '');
     for (let i = 0; i < text.length; i++) { const ch = text[i];
@@ -367,7 +429,7 @@ V.sprint = arg => {
   return `<div class="noprint card"><button class="btn" onclick="window.print()">Print</button> <span class="muted">A4 portrait. ${arg.blank ? 'Blank form for parents.' : 'Record as entered in the register.'}</span></div>
   <section class="page form pf">
     <div class="lh"><div class="seal">AJK<br>E&amp;SE</div><div class="c"><div class="gov">Azad Government of the State of Jammu &amp; Kashmir · Elementary &amp; Secondary Education Department</div><h1>${esc(i.name)}</h1><div class="sub">EMIS ${esc(i.emis)}${i.halqa ? ' · ' + esc(i.halqa) : ''}</div></div><div class="seal" style="border-radius:2mm;font-size:8pt">Photo</div></div>
-    <div class="doc"><h2>ADMISSION FORM <span class="ur" style="font-weight:700">داخلہ فارم</span></h2><div class="ex">Admission No. <b>${v('adm_no') || '________'}</b> · Date of admission <b>${v('adm_date') || '__-__-____'}</b></div></div>
+    <div class="doc"><h2>ADMISSION FORM <span class="ur" style="font-weight:700">داخلہ فارم</span></h2><div class="ex">Admission No. <b>${s.adm_no ? esc(REG.long(s.adm_no)) : '________'}</b> · Date of admission <b>${v('adm_date') || '__-__-____'}</b></div></div>
     <div class="sec"><span>1. Student</span><span class="ur">طالب علم کے کوائف</span></div>
     <div class="row c2"><div class="f"><span>Name (English)</span><b>${v('name')}</b></div><div class="f"><span class="ur">نام (اردو)</span><b class="ur">${v('name_ur')}</b></div></div>
     <div class="row c2"><div class="f"><span>Father's name (English)</span><b>${v('father_name')}</b></div><div class="f"><span class="ur">والد کا نام (اردو)</span><b class="ur">${v('father_name_ur')}</b></div></div>

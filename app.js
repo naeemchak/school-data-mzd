@@ -31,6 +31,13 @@ const STORE = {
   freeLocal() { const ks = []; try { for (let i = 0; i < localStorage.length; i++) { const lk = localStorage.key(i); if (lk && lk.startsWith('sds_') && BIG(lk.slice(4))) ks.push(lk); } } catch (e) { }
     ks.forEach(lk => { try { localStorage.removeItem(lk); } catch (e) { } }); return ks.length; },
   async usage() { try { const e = await navigator.storage.estimate(); return e; } catch (e) { return null; } },
+  /** every copy of data on this device (v4M): on sign-out, and when a different login signs in on the same device. Settings and the device tag stay. */
+  async wipe() {
+    for (const k of Object.keys(STORE.mem)) LS.del(k);
+    const ks = []; try { for (let i = 0; i < localStorage.length; i++) { const lk = localStorage.key(i); if (lk && lk.startsWith('sds_') && !/^sds_(operator|devtag|errors)$/.test(lk)) ks.push(lk); } } catch (e) { }
+    ks.forEach(lk => { try { localStorage.removeItem(lk); } catch (e) { } });
+    try { if (STORE.ok) await STORE.tx('readwrite', st => st.clear()); } catch (e) { } STORE.mem = {};
+  },
   async clearCopies() { const keep = ['inst_' + S.emis, 'inst_' + (S.user && S.user.scope)];
     for (const k of Object.keys(STORE.mem)) if (keep.indexOf(k) < 0) LS.del(k); STORE.freeLocal(); LS.set('lru', {}); }
 };
@@ -204,7 +211,7 @@ window.addEventListener('popstate', back);   // Android back button
 function signOut(expired) {
   if (!expired && outbox().length && !confirm(outbox().length + ' entries have not been sent yet. Sign out anyway? They will be lost.')) return;
   ['token', 'user', 'boot', 'emis'].forEach(LS.del);
-  if (!expired) LS.set('outbox', []);
+  if (!expired) { LS.set('outbox', []); STORE.wipe(); }   // v4M: nothing of this login stays on the device after signing out
   Object.assign(S, { token: null, user: null, boot: null, emis: null, view: 'home', stack: [] });
   if (expired) toast('Please sign in again. Unsent entries are kept.');
   render();
@@ -267,7 +274,9 @@ function bindLogin() {
       const r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'login', payload: { code: $('#lc').value.trim(), pin: $('#lp').value.trim() } }) }, 30000);
       const j = await r.json();
       if (!j.ok) throw new Error(j.error);
-      S.token = j.token; S.user = j.user; LS.set('token', j.token); LS.set('user', j.user);
+      // a different login on this device: copies left by the earlier one are cleared first (v4M); unsent entries of the earlier login cannot be sent by this one
+      { const last = LS.get('last_code', ''); if (last && last !== j.user.code) { const ob = outbox(); await STORE.wipe(); if (ob.length) toast(ob.length + ' unsent entries of the previous login were cleared.'); } }
+      S.token = j.token; S.user = j.user; LS.set('token', j.token); LS.set('user', j.user); LS.set('last_code', j.user.code);
       if (j.user.role === 'SCHOOL') { S.emis = j.user.code; LS.set('emis', S.emis); }
       await refreshBoot(); await refreshInst(); sync(); render(); setTimeout(() => SCOPE.refresh(true), 1500);
     } catch (e) { $('#lm').innerHTML = `<div class="msg w">${esc(e.message)}</div>`; $('#lb').disabled = false; }
@@ -390,7 +399,7 @@ V.staff = () => {
     <div class="sub">${outOfTitle(e) ? esc(e.own_designation) + ' <span class="badge w">' + (e.placement === 'Current charge basis' ? 'current charge' : e.placement === 'Officiating basis' ? 'officiating' : BASES.includes(e.placement) ? 'against' : 'basis not stated') + ': ' + esc(e.designation) + ' post</span>' : esc(e.designation)} · BPS ${esc(e.post_bps)}${e.personal_bps && e.personal_bps !== e.post_bps ? ' (personal ' + esc(e.personal_bps) + ')' : ''} · ${esc(e.service_status)}
     ${e.charge_type ? '<br><span class="badge">' + esc(e.charge_type) + ': ' + esc(e.charge_designation) + '</span>' : ''}
     ${e.attached_here ? '<br><span class="badge w">Surplus · attached here from ' + esc(e.emis) + '</span>' : e.attached_to ? '<br><span class="badge w">Surplus · attached to ' + esc(e.attached_to) + '</span>' : e.surplus ? '<br><span class="badge w">' + esc(e.surplus) + (e.salary_source ? ' · salary: ' + esc(e.salary_source) : '') + '</span>' : ''}</div></div>
-    ${e.dep_pending ? `<span class="badge w">${esc(e.dep_pending)}: awaiting DEO</span>` : ''}${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'n'}">${verLabel(e)}</span></div>`).join('');
+    ${e.dep_pending ? `<span class="badge w">${esc(e.dep_pending)}: awaiting DEO</span>` : ''}${e.age_check === 'Pending DEO' ? '<span class="badge n">Age at appointment: awaiting DEO</span>' : /^Returned/.test(e.age_check || '') ? '<span class="badge b">Age at appointment: returned</span>' : ''}${(e.missing || []).length ? `<span class="badge w" title="${esc(e.missing.join('; '))}">${e.missing.length} missing</span>` : ''}<span class="badge ${e.verified === 'Verified' ? 'o' : 'n'}">${verLabel(e)}</span></div>`).join('');
   // reaching 60 within 3 months: retirement on the 60th birthday is applied by the app (v4K.1)
   const d60 = e => { if (!/^\d{4}-\d{2}-\d{2}$/.test(e.dob || '')) return ''; return (Number(e.dob.slice(0, 4)) + 60) + e.dob.slice(4); };
   const lim = (() => { const x = new Date(); x.setMonth(x.getMonth() + 3); return x.toISOString().slice(0, 10); })();
@@ -428,7 +437,7 @@ V.missing = () => {
     <div class="card"><div class="db-sh rhead"><h3>Staff (${em.length} of ${d.employees.length})</h3></div>
     ${em.length ? `<div class="list">${em.map(e => `<div class="it tap" onclick="go('emp',{cnic:'${esc(e.cnic)}'})"><div class="grow"><b>${esc(e.name)}</b> <span class="muted">· ${esc(e.designation)}</span><div class="sub">${e.missing.map(esc).join(' · ')}</div></div><span class="badge w">${e.missing.length}</span></div>`).join('')}</div>` : '<p class="muted">All staff records are complete.</p>'}</div>
     <div class="card"><div class="db-sh rhead"><h3>Students (${st.length} of ${all})</h3></div>
-    ${st.length ? `<div class="list">${st.slice(0, 300).map(o => `<div class="it tap" onclick="go('student',{adm_no:'${esc(o.x.adm_no)}'})"><div class="grow"><b>${esc(o.x.name)}</b> <span class="muted">${rel(o.x.gender)} ${esc(o.x.father_name)} · Class ${esc(o.x.class)}${o.x.section ? '-' + esc(o.x.section) : ''} · Adm. ${esc(o.x.adm_no)}</span><div class="sub">${o.m.map(esc).join(' · ')}</div></div></div>`).join('')}</div>${st.length > 300 ? `<p class="muted">First 300 shown; complete these and the rest will appear.</p>` : ''}` : all ? '<p class="muted">All student records are complete.</p>' : '<p class="muted">No students in the register on this phone yet.</p>'}</div>`;
+    ${st.length ? `<div class="list">${st.slice(0, 300).map(o => `<div class="it tap" onclick="go('student',{adm_no:'${esc(o.x.adm_no)}'})"><div class="grow"><b>${esc(o.x.name)}</b> <span class="muted">${rel(o.x.gender)} ${esc(o.x.father_name)} · Class ${esc(o.x.class)}${o.x.section ? '-' + esc(o.x.section) : ''} · Adm. ${esc(REG.show(o.x.adm_no))}</span><div class="sub">${o.m.map(esc).join(' · ')}</div></div></div>`).join('')}</div>${st.length > 300 ? `<p class="muted">First 300 shown; complete these and the rest will appear.</p>` : ''}` : all ? '<p class="muted">All student records are complete.</p>' : '<p class="muted">No students in the register on this phone yet.</p>'}</div>`;
 };
 BIND.missing = () => { if (typeof REG !== 'undefined' && !BIND.missing._done) { BIND.missing._done = 1; REG.refresh(false).then(() => { if (S.view === 'missing') render(); setTimeout(() => { BIND.missing._done = 0; }, 3000); }); } };
 
@@ -809,7 +818,9 @@ BIND.emp = async arg => {
     if (!mob(f.mobile) || !mob(f.whatsapp)) return toast('Mobile number must be like 03XX-XXXXXXX');
     const yrs = (a, b) => (new Date(b) - new Date(a)) / 31557600000;
     if (yrs(f.dob, today()) < 17 || yrs(f.dob, today()) > 66) return toast('Please check the date of birth');
-    if (yrs(f.dob, f.first_appt_date) < 16) return toast('First appointment date is too close to the date of birth');
+    const ageAt = yrs(f.dob, f.first_appt_date);
+    if (ageAt < 14) return toast('Date of birth and first appointment date give an age of ' + Math.floor(ageAt) + ' at appointment. Check both dates.');
+    if (ageAt < 18 && !$('#ef').dataset.u18) { $('#ef').dataset.u18 = '1'; return toast('Age ' + Math.floor(ageAt) + ' at first appointment (under 18). The record will go to the DEO for approval after the appointment order and matric certificate are seen. Press Save again to continue.'); }
     if (f.joined_on < f.first_appt_date) return toast('Joining this institution cannot be before the first appointment');
     if (f.joined_on > today() || f.first_appt_date > today()) return toast('Dates cannot be in the future');
     if (!/^\d+$/.test(f.basic_pay) || Number(f.basic_pay) < 10000) return toast('Basic pay should be the monthly amount in rupees');
@@ -1238,13 +1249,14 @@ V.settings = () => {
   <h3>App focal person</h3><p class="muted">The member of staff nominated by the head to keep the app up to date.</p>
   <div class="row"><div><label>Name</label><input name="focal_name" value="${esc(i.focal_name)}"></div><div><label>Designation</label><input name="focal_designation" value="${esc(i.focal_designation)}"></div></div>
   <label>Mobile (WhatsApp)</label><input name="focal_mobile" value="${esc(i.focal_mobile)}" inputmode="tel"><button class="btn" id="hs">Save</button></div>` : ''}
+  ${DEO_ROLE() ? `<div class="card"><h2>Logins and what each can see</h2><p class="muted">Every login with its role and reach, and the latest lookups of other institutions' records (leaving certificates, transfers).</p><button class="btn alt" onclick="go('logins')">Open</button></div>` : ''}
   <div class="card"><h2>Change PIN</h2><label>Current PIN</label><input id="p0" type="password" inputmode="numeric">
   <label>New 6-digit PIN</label><input id="p1" type="password" inputmode="numeric" maxlength="6"><button class="btn" id="pc">Change PIN</button>
   <p class="muted">Keep the PIN with the head. On handing over charge, the new head should change it.</p></div>
   <div class="card"><h2>This phone</h2><p class="muted">Signed in as ${esc(S.user.code)} (${esc(S.user.role)}). Waiting to send: ${outbox().length}.</p>
   <label>Person entering data on this phone</label><input id="op" value="${esc(S.operator)}"><button class="btn alt" onclick="if($('#op').value.trim().length>2){S.operator=$('#op').value.trim();LS.set('operator',S.operator);toast('Saved')}">Save name</button>
   <button class="btn alt" onclick="sync();refreshInst();refreshBoot();toast('Refreshing')">Refresh now</button>
-  <button class="btn warn" onclick="signOut()">Sign out</button>
+  <button class="btn warn" onclick="signOut()">Sign out</button><p class="muted">Signing out removes this login's data from this device.</p>
   <button class="btn alt" onclick="go('about')">About this app</button></div>
   <div class="card"><h2>Offline copies</h2><p class="muted" id="stu">Checking space…</p>
   <p class="muted">Copies of schools, registers, marks and reports kept for working without internet. Clearing them deletes nothing on the server; they come back when opened again.</p>
@@ -1319,7 +1331,7 @@ const NAV = (() => {
         ...(isOffice ? [] : [
           { id: 'itimetable', label: 'Timetable', icon: 'timetable', on: ['timetable', 'ttprint'].includes(S.view), go: () => jump('timetable') },
           { id: 'iattendance', label: 'Attendance', icon: 'attendance', on: ['attendance', 'tatt', 'satt', 'attmonth'].includes(S.view), go: () => jump('attendance') },
-          { id: 'istudents', label: 'Students', icon: 'students', on: ['students', 'student', 'sleft', 'sprint'].includes(S.view), go: () => jump('students') },
+          { id: 'istudents', label: 'Students', icon: 'students', on: ['students', 'student', 'sleft', 'sprint', 'sregs'].includes(S.view), go: () => jump('students') },
           { id: 'ienrol', label: 'Enrolment', icon: 'enrol', on: S.view === 'enrol', go: () => jump('enrol') },
           { id: 'ifees', label: 'Fees', icon: 'fees', on: S.view === 'fees', go: () => jump('fees') },
           { id: 'iresults', label: 'Results', icon: 'results', on: ['results', 'marks', 'mksub', 'mkgrid', 'mresult'].includes(S.view), go: () => jump('results') },
@@ -1337,7 +1349,7 @@ const NAV = (() => {
       { id: 'posts', label: 'Posts', icon: 'posts', on: S.view === 'posts', go: () => jump('posts') },
       { id: 'timetable', label: 'Timetable', icon: 'timetable', on: ['timetable', 'ttprint'].includes(S.view), go: () => jump('timetable') },
       { id: 'attendance', label: 'Attendance', icon: 'attendance', on: ['attendance', 'tatt', 'satt', 'attmonth'].includes(S.view), go: () => jump('attendance') },
-      { id: 'students', label: 'Students', icon: 'students', on: ['students', 'student', 'withdraw', 'slc', 'simport', 'sleft', 'sprint'].includes(S.view), go: () => jump('students') },
+      { id: 'students', label: 'Students', icon: 'students', on: ['students', 'student', 'withdraw', 'slc', 'simport', 'sleft', 'sprint', 'sregs', 'sfix'].includes(S.view), go: () => jump('students') },
       { id: 'enrol', label: 'Enrolment', icon: 'enrol', on: S.view === 'enrol', go: () => jump('enrol') },
       { id: 'fees', label: primary ? 'Fees (by AEO)' : 'Fees', icon: 'fees', on: S.view === 'fees' || S.view === 'deposit', go: () => jump('fees') },
       { id: 'results', label: 'Results', icon: 'results', on: ['results', 'marks', 'mksub', 'mkgrid', 'mresult'].includes(S.view), go: () => jump('results') },
@@ -1532,7 +1544,8 @@ const RMETA = {
   smc: { g: 4, d: 'School Management Committees: members, chairperson and meetings.', k: [['Committees entered', 'countif', 'Committee entered', v => /^y/i.test(v)], ['Meetings in 12 months', 'sum', 'Meetings in last 12 months']] },
   implementation: { g: 5, d: 'The implementation index of every institution, with what is still to do.', k: [['Average index', 'avg', 'Index (of 100)'], ['Fully implemented', 'countif', 'Status', v => /fully/i.test(v)], ['In progress', 'countif', 'Status', v => /progress/i.test(v)], ['Getting started', 'countif', 'Status', v => /behind|getting started/i.test(v)]] },
   compliance: { g: 5, d: 'Who has updated what: staff, enrolment, fees and results per institution.', k: [['Institutions', 'count'], ['No enrolment sent', 'countif', 'Last enrolment month', v => /^NONE/.test(v)], ['Staff not yet verified', 'sum', 'Not yet verified']] },
-  focal: { g: 5, d: 'Heads and app focal persons with mobile numbers.', k: [['Institutions', 'count'], ['Focal person named', 'countif', 'App focal person', v => !!v]] }
+  focal: { g: 5, d: 'Heads and app focal persons with mobile numbers.', k: [['Institutions', 'count'], ['Focal person named', 'countif', 'App focal person', v => !!v]] },
+  multigrade: { g: 1, d: 'Schools where one teacher takes several classes together because teachers are short (from the timetables).', k: [['Institutions', 'count'], ['Classes in multigrade groups', 'sum', 'Taught in multigrade groups']] }
 };
 const fmtN = v => typeof v === 'number' ? (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : String(Math.round(v * 10) / 10)) : v;
 function repKeys(r, rows, meta) {
@@ -1622,9 +1635,9 @@ BIND.report = async arg => {
 function now_() { return new Date().toISOString().slice(0, 16).replace('T', ' '); }
 
 /* ---------- review one approval item ---------- */
-V.review = x => `<div class="card"><h2>${esc(x.inst)}</h2><p class="muted">${esc(x.what)}<br>Submitted ${esc(dmy(x.submitted_on))} by ${esc(x.submitted_by)}</p><div id="rv"><p class="muted">${navigator.onLine ? 'Loading the record…' : 'Reviewing needs internet.'}</p></div></div>`;
+V.review = x => !x ? '<div class="card"><p class="muted">This item has already been dealt with.</p></div>' : `<div class="card"><h2>${esc(nameCase(x.inst))}</h2><p class="muted">${esc(x.what)}<br>Submitted ${esc(dmy(x.submitted_on))} by ${esc(x.submitted_by)}</p><div id="rv"><p class="muted">${navigator.onLine ? 'Loading the record…' : 'Reviewing needs internet.'}</p></div></div>`;
 BIND.review = async x => {
-  if (!navigator.onLine) return;
+  if (!x || !navigator.onLine) return;
   if (x.sheet === 'Employees') {        // open the full employee form with decision buttons
     if (!(await ensureInst(x.emis))) return;
     S.view = 'emp'; S.arg = { cnic: x.key, review: x }; render(); return;
@@ -1678,6 +1691,14 @@ BIND.review = async x => {
       ${a.salary_source ? `<b>Salary</b><span>${esc(a.salary_source)}</span>` : ''}<b>Order</b><span>${esc(a.order_no || '–')}${a.order_date ? ' dt ' + esc(dmy(a.order_date)) : ''}</span><b>Joins on</b><span>${esc(dmy(a.joined_on))}</span>${a.remark ? `<b>Remarks</b><span>${esc(a.remark)}</span>` : ''}</div>
       ${e ? `<h3>Service record</h3><div class="kv2"><b>Own title</b><span>${esc(e.employee.own_designation || e.employee.designation)} (substantive BPS-${esc(e.employee.own_bps || e.employee.post_bps)})</span><b>Post occupied</b><span>${esc(e.employee.designation)}</span><b>Postings</b><span>${e.postings.map(p => esc(p.station_name) + ' ' + esc(dmy(p.from_date)) + '–' + esc(dmy(p.to_date) || 'now')).join('<br>') || '–'}</span></div>` : ''}`;
   }
+  if (x.sheet === 'AgeCheck') {   // v4M: appointed under 18, DEO approval after the documents are seen
+    const e = it.employee.employee;
+    html = `<div class="kv2"><b>Employee</b><span>${esc(e.name)} ${rel(e.gender)} ${esc(e.father_name)}, CNIC ${esc(e.cnic)}</span><b>Institution</b><span>${esc(nameCase(it.station))}</span>
+      <b>Date of birth</b><span>${esc(dmy(e.dob))}</span><b>First appointment</b><span>${esc(dmy(e.first_appt_date))} as ${esc(e.first_designation)}${e.first_bps ? ' (BPS-' + esc(e.first_bps) + ')' : ''}${e.appt_mode ? ' · ' + esc(e.appt_mode) : ''}</span>
+      <b>Age at appointment</b><span class="warn">${esc(it.age)}</span><b>Present post</b><span>${esc(e.own_designation || e.designation)}</span></div>
+      <div class="msg w">Under-18 appointments were allowed for a time long ago. Approve only after seeing the <b>appointment order</b> and the <b>matriculation certificate</b> (proof of age). If the dates were typed wrongly, return the record for correction.</div>
+      <label>Documents seen (order No. and date, certificate) *</label><input id="agedoc" placeholder="e.g. Order No. 1234 dt 01-06-1986; matric certificate seen">`;
+  }
   if (x.sheet === 'Facilities') {
     const f = it.rows[0];
     html = `<p class="muted">Entered ${esc(dmy(f.submitted_on))} by ${esc(f.submitted_by)}. Verify on inspection; open the institution to correct any figure before approving.</p>` + facilitiesSummary(f);
@@ -1690,9 +1711,20 @@ window.decide = decision => {
   if (!x) return;
   let remark = '';
   if (decision === 'return') { remark = prompt('Remarks (the school will see them):') || ''; if (!remark) return; }
+  else if (x.sheet === 'AgeCheck') { remark = ($('#agedoc') && $('#agedoc').value.trim()) || ''; if (!remark) { toast('Write which documents were seen'); return; } }
   queue('review', { sheet: x.sheet, key: x.key, decision, remark }, `${decision === 'return' ? 'Returned' : 'Approved'}: ${x.inst}`);
   if (S.pendingItems) { S.pendingItems = S.pendingItems.filter(p => p.key !== x.key); S.boot.pending = S.pendingItems.length; LS.set('boot', S.boot); }
   jump('approvals');
+};
+
+/* ---------------- logins and their reach (v4M, DEO office) ---------------- */
+V.logins = () => `<div class="card"><h2>Logins and what each can see</h2><p class="muted" id="lgm">Loading…</p><div id="lgu"></div></div><div class="card"><h3>Latest lookups of other institutions' records</h3><div id="lgl"></div></div>`;
+BIND.logins = async () => {
+  try { const j = await api('logins', {}); if (!j.ok) { $('#lgm').textContent = j.error; return; }
+    $('#lgm').innerHTML = `${j.institutions.count} institutions: ${esc(j.institutions.reach.toLowerCase())}. Officer and office logins:`;
+    $('#lgu').innerHTML = `<div class="rwrap"><table><thead><tr><th>Login</th><th>Name</th><th>Role</th><th>Can see</th></tr></thead><tbody>${j.users.map(u => `<tr><td>${esc(u.code)}</td><td>${esc(u.name)}</td><td>${esc(u.role)}</td><td>${esc(u.reach)}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#lgl').innerHTML = j.lookups.length ? `<div class="rwrap"><table><thead><tr><th>When</th><th>By</th><th>Kind</th><th>Looked up</th><th>Result</th></tr></thead><tbody>${j.lookups.map(l => `<tr><td>${esc(dmy(String(l.on).slice(0, 10)))} ${esc(String(l.on).slice(11, 16))}</td><td>${esc(l.by)}</td><td>${esc(l.kind)}</td><td>${esc(l.what)}</td><td>${esc(l.result)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None yet.</p>';
+  } catch (e) { $('#lgm').textContent = 'Needs internet.'; }
 };
 
 /* ---------------- start ---------------- */

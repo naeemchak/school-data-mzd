@@ -211,7 +211,7 @@ BIND.mksub = async arg => {
   const c = MK.ctx(), d = await MK.load(c), x = MK.subjects(c, d)[arg.k]; if (!x) return back();
   const st = MK.students(c, d);
   $('#mkt').textContent = x.s; $('#mkn').textContent = `${MK.title(c)} · Class ${c.class}${c.section ? '-' + c.section : ''}${c.group ? ' · ' + c.group : ''} · ${x.kind === 'grade' ? 'grade A, B, C or D' : 'out of ' + x.max + ' · A for absent'}`;
-  $('#mkl').innerHTML = `<div class="mkrows">${st.map(s => `<div class="mkr"><span class="mkroll">${esc(s.roll_no || '')}</span><span class="grow"><b>${esc(s.name)}</b><small>${esc(s.adm_no)}</small></span>
+  $('#mkl').innerHTML = `<div class="mkrows">${st.map(s => `<div class="mkr"><span class="mkroll">${esc(s.roll_no || '')}</span><span class="grow"><b>${esc(s.name)}</b><small>${esc(REG.num(s.adm_no))}</small></span>
     ${x.kind === 'grade' ? `<select data-a="${esc(s.adm_no)}">${opts(['', 'A', 'B', 'C', 'D'], MK.val(d, c.exam, s.adm_no, x.s))}</select>` : `<input data-a="${esc(s.adm_no)}" value="${esc(MK.val(d, c.exam, s.adm_no, x.s))}" inputmode="decimal" autocomplete="off" maxlength="5">`}</div>`).join('')}</div>`;
   const ins = [...$('#mkl').querySelectorAll('[data-a]')];
   ins.forEach((el, k) => { el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || $('#mksv')).focus(); } };
@@ -304,7 +304,7 @@ const MKP = {
         const kv = (l, v, x, yy, ur) => { doc.setFontSize(8); doc.setTextColor(100); doc.text(l, x, yy); doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(PDFK.t(v || '–'), x + 26, yy); doc.setFont('helvetica', 'normal'); if (ur) PDFK.ur(doc, ur, W / 2 - 2, yy - 1, 11, 'right'); };
         kv('Student', s.name, L, y, s.name_ur); kv('Class', c.class + (s.section ? '-' + s.section : '') + (c.group ? ' (' + c.group + ')' : ''), M, y);
         kv("Father's name", s.father_name, L, y + 7, s.father_name_ur); kv('Roll No.', s.roll_no, M, y + 7);
-        kv('Date of birth', dmy(s.dob), L, y + 14); kv('Admission No.', s.adm_no, M, y + 14);
+        kv('Date of birth', dmy(s.dob), L, y + 14); kv('Admission No.', REG.long(s.adm_no), M, y + 14);
         y += 21;
         // subjects: annual card shows Term-1, Term-2, annual (50:50), change since Term-1; every card the class average where 10+ sat
         const ann = annual, AV = avg.sub, hasAv = Object.keys(AV).length > 0, t1d = r.det.some(z => z.v1 !== '');
@@ -378,11 +378,11 @@ const MKP = {
         let cols, rows;
         if (kind === 'att') {
           cols = [{ h: 'Roll', w: 11 }, { h: 'Adm. No.', w: 17 }, { h: 'Student', w: 46 }, { h: "Father's name", w: 42 }, { h: 'Signature of student', w: 50 }, { h: 'P / A', w: 16 }];
-          rows = st.map(s => [s.roll_no || '', s.adm_no, s.name, s.father_name || '', '', '']);
+          rows = st.map(s => [s.roll_no || '', REG.num(s.adm_no), s.name, s.father_name || '', '', '']);
         } else {
           cols = [{ h: 'Roll', w: 11 }, { h: 'Adm. No.', w: 17 }, { h: 'Student', w: 42 }, { h: "Father's name", w: 34 }, { h: 'Marks (figures)', w: 18, align: 'right' }, { h: 'Marks (in words)', w: 40 }, { h: 'Remarks', w: 20 }];
           rows = st.map(s => { const v = kind === 'filled' ? MK.val(d, c.exam, s.adm_no, x.s) : '';
-            return [s.roll_no || '', s.adm_no, s.name, s.father_name || '', v === 'A' ? 'Absent' : v, v && v !== 'A' ? MKP.mw(v) : '', v !== '' && v !== 'A' && Number(v) * 100 / x.max < MK.rules().pass_pct ? 'Fail' : '']; });
+            return [s.roll_no || '', REG.num(s.adm_no), s.name, s.father_name || '', v === 'A' ? 'Absent' : v, v && v !== 'A' ? MKP.mw(v) : '', v !== '' && v !== 'A' && Number(v) * 100 / x.max < MK.rules().pass_pct ? 'Fail' : '']; });
         }
         const tw = cols.reduce((a, q) => a + q.w, 0); cols.forEach(q => { q.w *= (W - 28) / tw; });
         y = PDFK.table(doc, { x: 14, y, cols, rows, fs: 8.6, pad: kind === 'att' ? 2.4 : 1.8, top: 14 }) + 6;
@@ -409,7 +409,7 @@ const MKP = {
       let y = MKP.head(doc, c, D(), 10, 'CLASS RESULT SHEET · Class ' + c.class + (c.section ? '-' + c.section : '') + (c.group ? ' (' + c.group + ')' : ''));
       const head = ['Roll', 'Adm. No.', 'Student'].concat(ms.map(x => x.s + ' /' + x.max), ['Total', '%', 'Grade', 'Result'], posOn ? ['Pos.'] : []);
       const annual = /Term-2/.test(c.exam), avg = MK.avgs(c, d);
-      const body = rows.map(r => [r.s.roll_no || '', r.s.adm_no, r.s.name].concat(ms.map(x => { const z = r.det.find(q => q.x.s === x.s); return !z ? '–' : z.v2 === 'A' ? 'A' : annual ? MK.fm(z.r.mark) : z.v2; }), [fmtN(r.got) + '/' + fmtN(r.max), r.pct, r.grade, r.result], posOn ? [r.position || ''] : []));
+      const body = rows.map(r => [r.s.roll_no || '', REG.num(r.s.adm_no), r.s.name].concat(ms.map(x => { const z = r.det.find(q => q.x.s === x.s); return !z ? '–' : z.v2 === 'A' ? 'A' : annual ? MK.fm(z.r.mark) : z.v2; }), [fmtN(r.got) + '/' + fmtN(r.max), r.pct, r.grade, r.result], posOn ? [r.position || ''] : []));
       if (Object.keys(avg.sub).length) body.push(['', '', 'Class average (all sections)'].concat(ms.map(x => avg.sub[x.s] != null ? fmtN(avg.sub[x.s]) : '–'), [avg.total != null ? fmtN(avg.total) : '–', '', '', ''], posOn ? [''] : []));
       const fixed = [9, 14, 42], rest = W - 20 - fixed.reduce((a, b) => a + b, 0), tail = [16, 10, 10, 24].concat(posOn ? [9] : []), sw = Math.max(9, (rest - tail.reduce((a, b) => a + b, 0)) / Math.max(1, ms.length));
       const cols = head.map((h, j) => ({ h, w: j < 3 ? fixed[j] : j < 3 + ms.length ? sw : tail[j - 3 - ms.length], align: j >= 3 && h !== 'Result' && h !== 'Grade' ? 'right' : 'left' }));
