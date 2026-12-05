@@ -291,7 +291,7 @@ const BIND = {};
 const LOCK = {
   OFFICER_FREE: ['home', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms'],
   SCHOOL_RECORDS: ['emp', 'student', 'building', 'smcm', 'smcmeet'],
-  VIEW_IDS: ['sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
+  VIEW_IDS: ['stq', 'sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
   VIEW_WORDS: /^(\s*(print|pdf|make pdf|download|csv|refresh|open|view|show|back|today|yesterday|close|cancel|result cards?|award list|exam papers|service statement|ag forms?|monthly register|see|more|less|next|previous|details)\b)/i,
   openKey: null, obs: null,
   key() { return S.view + '|' + (S.emis || '') + '|' + JSON.stringify(S.arg || null); },
@@ -512,18 +512,25 @@ V.staff = () => {
     `<div class="it"><div class="grow"><b>${esc(t.name)}</b> from ${esc(t.from_name)}<div class="sub">${esc(t.status)}${t.remark ? ' · ' + esc(t.remark) : ''}</div>
      ${t.id ? `<div class="sub">${t.outgoing_by ? '✓' : '…'} Outgoing institution · ${t.out_approved_by ? '✓' : '…'} Its officer · ${t.approved_by ? '✓' : '…'} Our officer</div>` : ''}</div>
      <span class="badge ${/Rejected/.test(t.status) ? 'w' : ''}">${/Rejected/.test(t.status) ? 'Rejected' : 'In process'}</span></div>`).join('');
-  return `<div class="card"><h2>Staff (${d.employees.length})</h2>
-  <button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button>
-  <button class="btn alt" onclick="go('receive')">Receive transferred employee</button>
+  // v4M.9: tasks first, then actions, then the list; staff not on posts and incoming transfers as one-line openers
+  const ctn = (d.community || []).length, ctl = ctn ? `<div class="list">${d.community.map(c => `<div class="it tap" onclick="go('ct',{id:'${esc(c.id)}'})"><div class="grow"><b>${esc(c.name)}</b> <span class="muted">${rel(c.gender)} ${esc(c.father_name)}</span><div class="sub">${(c.kind || 'Community Teacher') === 'Community Teacher' ? 'Community Teacher' + (c.subject ? ' · ' + esc(c.subject) : '') : esc(c.job || c.kind) + ' · ' + esc(c.kind)}${c.paid_by ? ' · paid from ' + esc(c.paid_by) : ''}${c.honorarium ? ' · Rs ' + esc(c.honorarium) : ''}</div></div><span class="badge ${c.status === 'Approved' || c.status === 'Accepted' ? 'o' : c.status === 'Returned' ? 'w' : 'n'}">${c.status === 'Approved' || c.status === 'Accepted' ? 'Verified' : c.status === 'Returned' ? 'Returned' : 'Not yet verified'}</span><span class="chev">›</span></div>`).join('')}</div>` : '';
+  const nIn = (d.transfersIn || []).filter(t => t.status !== 'Completed').length;
+  return `${out ? `<div class="card task" id="trout"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
+  <div class="card"><h2>Staff (${d.employees.length})</h2>
+  <div class="actrow"><button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button><button class="btn alt" onclick="go('receive')">Receive transferred employee</button></div>
   ${pend.length ? `<div class="msg w">${pend.length} staff entr${pend.length > 1 ? 'ies' : 'y'} waiting to be sent.</div>` : ''}
   ${soon.length ? `<div class="msg">Retiring on reaching 60 in the next 3 months: ${soon.map(e => `<b>${esc(e.name)}</b> (${esc(dmy(d60(e)))})`).join(', ')}. The post becomes vacant on that date by itself; prepare the pension and LPR papers in time.</div>` : ''}
   ${d.employees.some(e => (e.missing || []).length) ? `<div class="msg w">${d.employees.filter(e => (e.missing || []).length).length} staff record${d.employees.filter(e => (e.missing || []).length).length > 1 ? 's have' : ' has'} details missing. Officers can verify a record only when it is complete. <a href="#" onclick="go('missing');return false">See what is missing</a></div>` : ''}
-  <div class="list">${list || '<p class="muted">No employee on the register yet. Use “First-time entry” for each employee who is not yet in the database.</p>'}</div></div>
-  <div class="card"><div class="db-sh rhead"><h3>Staff not on posts (${(d.community || []).length})</h3><span class="rbtn"><button class="btn alt" onclick="go('ct',{})">+ Add</button></span></div>
-  <p class="muted">Community Teachers, contingent paid staff (Naib Qasid, Chowkidar…) and others working here without a sanctioned post. Not counted against posts; marked in attendance. Government employees go in the register above.</p>
-  ${(d.community || []).length ? `<div class="list">${d.community.map(c => `<div class="it tap" onclick="go('ct',{id:'${esc(c.id)}'})"><div class="grow"><b>${esc(c.name)}</b> <span class="muted">${rel(c.gender)} ${esc(c.father_name)}</span><div class="sub">${(c.kind || 'Community Teacher') === 'Community Teacher' ? 'Community Teacher' + (c.subject ? ' · ' + esc(c.subject) : '') : esc(c.job || c.kind) + ' · ' + esc(c.kind)}${c.paid_by ? ' · paid from ' + esc(c.paid_by) : ''}${c.honorarium ? ' · Rs ' + esc(c.honorarium) : ''}</div></div><span class="badge ${c.status === 'Approved' || c.status === 'Accepted' ? 'o' : c.status === 'Returned' ? 'w' : 'n'}">${c.status === 'Approved' || c.status === 'Accepted' ? 'Verified' : c.status === 'Returned' ? 'Returned' : 'Not yet verified'}</span><span class="chev">›</span></div>`).join('')}</div>` : ''}</div>
-  ${out ? `<div class="card"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
-  ${inc ? `<div class="card"><h2>Incoming transfers</h2><p class="muted">The record comes here after the outgoing institution confirms relieving and the AEO / DDEO / DEO office of both institutions approve.</p><div class="list">${inc}</div></div>` : ''}`;
+  ${inc ? `<details class="opener" id="trin" ${S.trinOpen ? 'open' : ''} ontoggle="S.trinOpen=this.open"><summary><b>Incoming transfers</b> <span class="badge n">${nIn} in process</span></summary><p class="muted">The record comes here after the outgoing institution confirms relieving and the AEO / DDEO / DEO office of both institutions approve.</p><div class="list">${inc}</div></details>` : ''}
+  <details class="opener" id="ctbox" ${S.ctOpen ? 'open' : ''} ontoggle="S.ctOpen=this.open"><summary><b>Staff not on posts</b> <span class="badge">${ctn}</span> <span class="muted">Community Teachers, contingent paid and others</span></summary>
+    <p class="muted">Community Teachers, contingent paid staff (Naib Qasid, Chowkidar…) and others working here without a sanctioned post. Not counted against posts; marked in attendance. Government employees go in the staff list below.</p>
+    <div class="actrow"><button class="btn alt" onclick="go('ct',{})">+ Add staff not on a post</button></div>${ctl}</details>
+  ${d.employees.length > 15 ? `<input id="stq" type="search" placeholder="Search staff: name, title or CNIC">` : ''}
+  <div class="list" id="stl">${list || '<p class="muted">No employee on the register yet. Use “First-time entry” for each employee who is not yet in the database.</p>'}</div></div>`;
+};
+BIND.staff = () => {
+  const q = $('#stq'); if (!q) return;
+  q.oninput = () => { const v = q.value.trim().toLowerCase(); $('#stl').querySelectorAll(':scope > .it').forEach(el => { el.hidden = !!v && !el.textContent.toLowerCase().includes(v.replace(/-/g, '')) && !el.getAttribute('onclick').replace(/-/g, '').includes(v.replace(/-/g, '')); }); };
 };
 /* ---------- records with details missing (v4J): students and staff of this institution ---------- */
 V.missing = () => {

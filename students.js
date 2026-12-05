@@ -62,25 +62,29 @@ const REG = {
 V.students = () => {
   const d = D(); if (!d) return noData();
   const r = REG.get();
-  return `<div class="card"><div class="db-sh rhead"><h3>Students</h3><span class="rbtn noprint"><button class="btn" onclick="go('student',{mode:'new'})">+ Admit</button></span></div>
-    ${!r || !r.exists ? `<p class="muted">The register is empty. Register every child now on the roll, with the admission numbers from the school's admission register — by uploading a filled sheet (fastest) or one by one.</p>
-      <button class="btn alt" onclick="go('simport')">Upload from Excel sheet</button>` : `<p class="muted" id="scount"></p>`}
-    <input id="sq" placeholder="Search by name, father's name, admission or roll No."><div class="seg" id="scls"></div></div>
-    <div class="list" id="sl"></div>
-    <div class="card noprint"><h3>More</h3><div class="list">
+  // v4M.9: actions at the top (Admit, Print register, More); the list comes after
+  return `<div class="card"><div class="db-sh rhead"><h3>Students</h3></div>
+    <div class="actrow noprint"><button class="btn" onclick="go('student',{mode:'new'})">+ Admit</button>${r && r.exists ? `<button class="btn alt" onclick="go('sreg')">Print register</button>` : ''}<button class="btn alt" id="smore" aria-expanded="${S.smoreOpen ? 'true' : 'false'}" aria-controls="smorel">More ▾</button></div>
+    <div class="list moremenu noprint" id="smorel" ${S.smoreOpen ? '' : 'hidden'}>
       <div class="it tap" onclick="go('slc')"><div class="grow"><b>Receive a student from another school</b><div class="sub">By the leaving certificate number</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('simport')"><div class="grow"><b>Upload students from an Excel sheet</b><div class="sub">For first-time registration of the whole roll</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sleft')"><div class="grow"><b>Students who left</b><div class="sub">${((r || {}).left || []).length} in the last 3 years</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sregs')"><div class="grow"><b>Admission registers kept</b><div class="sub">${REG.regs().length ? REG.regs().map(c => REG.RN[c]).join(', ') + ': separate number series' : 'One register for all classes'}</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sreg')"><div class="grow"><b>Print admission register (PDF)</b><div class="sub">To match with the paper register: by admission number, with missing numbers listed</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sprint',{blank:1})"><div class="grow"><b>Print blank admission form</b><div class="sub">For parents to fill by hand</div></div><span class="chev">›</span></div>
-    </div></div>`;
+    </div>
+    ${!r || !r.exists ? `<p class="muted">The register is empty. Register every child now on the roll, with the admission numbers from the school's admission register — by uploading a filled sheet (fastest) or one by one.</p>
+      <button class="btn alt" onclick="go('simport')">Upload from Excel sheet</button>` : `<p class="muted" id="scount"></p>`}
+    <input id="sq" placeholder="Search by name, father's name, admission or roll No."><div class="seg" id="scls"></div></div>
+    <div class="list" id="sl"></div>`;
 };
 BIND.students = () => {
-  let cls = LS.get('s_cls_' + S.emis, '');
+  let cls = LS.get('s_cls_' + S.emis, null);   // v4M.9: opens on the last class chosen, else the first class ("All" stays a chip)
+  const mb = $('#smore'); if (mb) mb.onclick = () => { S.smoreOpen = !S.smoreOpen; $('#smorel').hidden = !S.smoreOpen; mb.setAttribute('aria-expanded', S.smoreOpen ? 'true' : 'false'); };
   const draw = () => {
     const all = REG.students(); const q = ($('#sq').value || '').trim().toLowerCase();
     const classes = CLASSES.filter(c => all.some(s => s.class === c));
+    if (cls === null || (cls && !classes.includes(cls))) cls = classes[0] || '';
     $('#scls').innerHTML = `<button class="${cls === '' ? 'on' : ''}" data-c="">All ${all.length}</button>` + classes.map(c => `<button class="${cls === c ? 'on' : ''}" data-c="${c}">${c} <small>${all.filter(s => s.class === c).length}</small></button>`).join('');
     $('#scls').querySelectorAll('button').forEach(b => b.onclick = () => { cls = b.dataset.c; LS.set('s_cls_' + S.emis, cls); draw(); });
     const list = all.filter(s => (!cls || q || s.class === cls) && (!q || (s.name + ' ' + s.father_name + ' ' + REG.num(s.adm_no) + ' ' + (s.roll_no || '')).toLowerCase().includes(q)));

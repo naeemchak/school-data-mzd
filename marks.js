@@ -194,10 +194,10 @@ BIND.marks = () => {
     const done = x => st.filter(s => MK.val(d, c.exam, s.adm_no, x.s) !== '').length;
     const pl = ex => { const p = MK.progress(c, d, ex), due = MK.due(ex); return `<div class="sub ${p.done < p.total ? 'warn' : ''}"><b>${esc(MK.title({ exam: ex }))}:</b> ${p.done} of ${p.total} subjects complete${due ? ' · last date ' + dmy(due) : ''}</div>`; };
     const t1 = MK.t1of(c, d);
-    $('#mlist').innerHTML = `<p class="muted">${st.length} students${d.offline ? ' · offline: showing what is on this phone' : ''}</p>${st.length ? (t1 ? pl(t1) : '') + pl(c.exam) : ''}
+    $('#mlist').innerHTML = `<div class="actrow"><button class="btn" onclick="go('mresult')">Class result & result cards</button><button class="btn alt wideonly" onclick="go('mkgrid')">Enter as a grid</button><button class="btn alt" onclick="go('mpapers')">Exam papers</button></div>
+      <p class="muted">${st.length} students${d.offline ? ' · offline: showing what is on this phone' : ''}</p>${st.length ? (t1 ? pl(t1) : '') + pl(c.exam) : ''}
       <div class="list">${subs.map((x, k) => { const n = done(x); return `<div class="it tap" onclick="go('mksub',{k:${k}})"><div class="grow"><b>${esc(x.s)}</b><div class="sub">${x.kind === 'grade' ? 'graded A–D' : 'out of ' + x.max}${x.elective ? ' · elective' : ''}</div></div><span class="badge ${n === st.length && n ? 'o' : n ? 'w' : ''}">${n}/${st.length}</span><span class="chev">›</span></div>`; }).join('')}</div>
-      ${el.list.length ? `<label>${MK.req(c) ? 'Add the elective subject of this class (one is required)' : 'Add an elective / optional subject of this class'}</label><select id="mel">${opts(el.list.filter(x => !subs.some(s => s.s === x)).map(x => [x, SCHEME.label(x)]), '', '— choose to add —')}</select>` : ''}
-      <div class="decide"><button class="btn" onclick="go('mresult')">Class result & result cards</button><button class="btn alt wideonly" onclick="go('mkgrid')">Enter as a grid</button><button class="btn alt" onclick="go('mpapers')">Exam papers</button></div>`;
+      ${el.list.length ? `<label>${MK.req(c) ? 'Add the elective subject of this class (one is required)' : 'Add an elective / optional subject of this class'}</label><select id="mel">${opts(el.list.filter(x => !subs.some(s => s.s === x)).map(x => [x, SCHEME.label(x)]), '', '— choose to add —')}</select>` : ''}`;
     const m = $('#mel'); if (m) m.onchange = () => { if (!m.value) return; const k = 'mkx_' + S.emis + '|' + c.class + '|' + (c.group || ''); const x = LS.get(k, []); x.push([m.value, el.max]); LS.set(k, x); draw(); };
   };
   $('#mx').onchange = draw; $('#mc').onchange = () => { selectors(); draw(); };
@@ -252,9 +252,10 @@ BIND.mkgrid = async () => {
 };
 
 /* ---------- class result: totals, result, position, decisions; cards ---------- */
-V.mresult = () => `<div class="card"><h2>Class result</h2><p class="muted" id="mrn"></p><div class="rwrap"><table class="rtable" id="mrt"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
+V.mresult = () => `<div class="card"><h2>Class result</h2><p class="muted" id="mrn"></p>
+  <div class="actrow"><button class="btn" id="mrcards">Result cards (PDF)</button><button class="btn alt" id="mrsheet">Class result sheet (PDF)</button></div><div class="rwrap"><table class="rtable" id="mrt"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
   <p class="muted" id="mrh"></p>
-  <div class="decide"><button class="btn" id="mrsv">Save decisions and remarks</button><button class="btn alt" id="mrcards">Result cards (PDF)</button><button class="btn alt" id="mrsheet">Class result sheet (PDF)</button></div></div>`;
+  <div class="decide" id="mrbar" hidden><button class="btn" id="mrsv">Save decisions and remarks</button></div></div>`;
 BIND.mresult = async () => {
   const c = MK.ctx(), d = await MK.load(c), R = MK.results(c, d), annual = /Term-2/.test(c.exam), posOn = CLASSES.indexOf(c.class) >= CLASSES.indexOf(MK.rules().position_from);
   $('#mrn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · pass mark ${MK.rules().pass_pct}% in every subject${posOn ? '' : ' · no position below Class ' + MK.rules().position_from}`;
@@ -269,8 +270,10 @@ BIND.mresult = async () => {
   const collect = () => [...$('#mrt').querySelectorAll('tbody tr')].map(tr => { const r = R[tr.dataset.k], o = { adm_no: r.s.adm_no }; tr.querySelectorAll('[data-f]').forEach(el => { o[el.dataset.f] = el.value.trim(); }); if (!('decision' in o)) o.decision = ''; return o; });
   const apply = rows => { rows.forEach(o => { let x = (d.decisions || []).find(z => z.adm_no === o.adm_no); if (!x) { x = { adm_no: o.adm_no }; d.decisions = (d.decisions || []).concat([x]); } Object.assign(x, o); }); MK.saveData(c, d); };
   $('#mrsv').onclick = () => { const rows = collect(); if (rows.some(o => o.att_days && o.att_present && Number(o.att_present) > Number(o.att_days))) return toast('Days present cannot be more than school days');
-    queue('saveResultDecisions', { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', rows }, `Result decisions · Class ${c.class}`); apply(rows); toast('Saved'); BIND.mresult(); };
+    queue('saveResultDecisions', { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', rows }, `Result decisions · Class ${c.class}`); apply(rows); toast('Saved'); $('#mrbar').hidden = true; BIND.mresult(); };
   const fresh = () => { apply(collect()); return MK.results(c, d); };
+  const showBar = () => { $('#mrbar').hidden = false; };   // v4M.9: the save bar appears once something is changed, and stays at the foot of the screen
+  $('#mrt').addEventListener('input', showBar); $('#mrt').addEventListener('change', showBar);
   $('#mrcards').onclick = () => MKP.cards(c, d, fresh());
   $('#mrsheet').onclick = () => MKP.sheet(c, d, fresh());
   $('#mrt').querySelectorAll('[data-card]').forEach(b => b.onclick = () => { const all = fresh(); MKP.cards(c, d, [all[b.dataset.card]], all); });

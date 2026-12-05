@@ -388,6 +388,18 @@ body.viewer .decide,body.viewer .fixbox,body.viewer #cfs{display:none!important}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}.btn:focus-visible,.tile:focus-visible{outline-color:var(--brand)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (forced-colors:active){.btn,.tile,.badge{border:1px solid ButtonText}}
+/* v4M.9: tasks first, actions next, list last */
+[hidden]{display:none!important}
+.actrow{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}.actrow .btn{margin:0}
+.card.task{border:1.5px solid var(--accent);background:var(--warnbg)}.card.task h2{color:var(--warn)}
+.opener{border:1px solid var(--line);border-radius:var(--r2);margin:0 0 12px;background:var(--card)}
+.opener>summary{list-style:none;cursor:pointer;min-height:44px;display:block;position:relative;padding:11px 40px 11px 12px}.opener>summary .muted{display:block;font-size:13px;margin-top:2px}
+.opener>summary::-webkit-details-marker{display:none}.opener>summary::after{content:'›';position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:22px;color:var(--mute);transition:transform .15s}
+.opener[open]>summary::after{transform:translateY(-50%) rotate(90deg)}.opener>:not(summary){margin-left:12px;margin-right:12px}.opener>.list:last-child,.opener>.actrow:last-child{margin-bottom:12px}
+.moremenu{margin:0 0 12px;border:1px solid var(--line);border-radius:var(--r2)}
+#stq{margin:0 0 10px}
+.decide{z-index:3}
+@media (prefers-reduced-motion:reduce){.opener>summary::after{transition:none}}
 .lockbar{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:10px 12px 0;padding:10px 14px;border-radius:12px;background:var(--infobg);color:var(--ink);border:1px solid var(--line)}
 .lockbar.open{background:var(--warnbg,#fdf1dc)}
 .lockbar span{font-size:14px;line-height:1.4}.lockbar .btn{min-height:40px;padding:0 18px;flex:none}
