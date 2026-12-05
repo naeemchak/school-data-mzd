@@ -72,6 +72,7 @@ V.students = () => {
       <div class="it tap" onclick="go('simport')"><div class="grow"><b>Upload students from an Excel sheet</b><div class="sub">For first-time registration of the whole roll</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sleft')"><div class="grow"><b>Students who left</b><div class="sub">${((r || {}).left || []).length} in the last 3 years</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sregs')"><div class="grow"><b>Admission registers kept</b><div class="sub">${REG.regs().length ? REG.regs().map(c => REG.RN[c]).join(', ') + ': separate number series' : 'One register for all classes'}</div></div><span class="chev">›</span></div>
+      <div class="it tap" onclick="go('sreg')"><div class="grow"><b>Print admission register (PDF)</b><div class="sub">To match with the paper register: by admission number, with missing numbers listed</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sprint',{blank:1})"><div class="grow"><b>Print blank admission form</b><div class="sub">For parents to fill by hand</div></div><span class="chev">›</span></div>
     </div></div>`;
 };
@@ -85,7 +86,7 @@ BIND.students = () => {
     const list = all.filter(s => (!cls || q || s.class === cls) && (!q || (s.name + ' ' + s.father_name + ' ' + REG.num(s.adm_no) + ' ' + (s.roll_no || '')).toLowerCase().includes(q)));
     if ($('#scount')) $('#scount').innerHTML = `${all.length} enrolled · ${all.filter(s => s.gender !== 'Female').length} boys · ${all.filter(s => s.gender === 'Female').length} girls · ${all.filter(s => s.bform).length} with B-Form · <a href="#" onclick="go('missing');return false">${all.filter(s => STU.missing(s).length).length} with details missing</a>`;
     $('#sl').innerHTML = list.slice(0, 400).map(s => `<div class="it tap" onclick="go('student',{mode:'edit',adm_no:'${esc(s.adm_no)}'})"><div class="grow"><b>${esc(s.name)}</b> <span class="muted">${rel(s.gender)} ${esc(s.father_name)}</span>
-      <div class="sub">Adm. ${esc(REG.show(s.adm_no))} · Class ${esc(s.class)}${s.section ? '-' + esc(s.section) : ''}${s.roll_no ? ' · Roll ' + esc(s.roll_no) : ''}${s.name_ur ? ' · <span class="ur2">' + esc(s.name_ur) + '</span>' : ''}</div></div>
+      <div class="sub">Adm. ${esc(REG.show(s.adm_no))} · Class ${esc(s.class)}${secPart(s.section, 1)}${s.roll_no ? ' · Roll ' + esc(s.roll_no) : ''}${s.name_ur ? ' · <span class="ur2">' + esc(s.name_ur) + '</span>' : ''}</div></div>
       ${s._pending ? '<span class="badge w">Sending</span>' : ''}<span class="chev">›</span></div>`).join('') || (all.length ? '<p class="muted">No match.</p>' : '');
   };
   $('#sq').oninput = draw; draw();
@@ -363,9 +364,9 @@ const STU = {
   },
   rowsFrom(lines) {
     const head = (lines[0] || []).map(STU.mapHead); if (!head.includes('adm_no') || !head.includes('name')) throw new Error('the first row must be the headings from the downloaded sheet');
-    return lines.slice(1).filter(r => r.some(v => String(v).trim()) && !/^EXAMPLE/i.test(String(r[head.indexOf('adm_no')] || ''))).map(r => { const o = {}; head.forEach((k, j) => { if (k && k !== 'class') o[k] = STU.cell(r[j], k); });
+    return lines.slice(1).filter(r => r.some(v => String(v).trim()) && !/^EXAMPLE/i.test(String(r[head.indexOf('adm_no')] || ''))).map(r => { const o = {}; head.forEach((k, j) => { if (k && k !== 'class') o[k] = STU.cell(r[j], k); }); if ('section' in o) o.section = secShow(o.section);   // v4M.4: None / Nil / 00 in the sheet means no section
       const ci = head.indexOf('class');
-      if (ci >= 0) { const c = STU.cls(r[ci]); o.class = c.class || (c.raw ? '?' + c.raw : ''); if (c.section && !o.section) o.section = c.section; }   // '?' marks a class not understood, shown in the preview
+      if (ci >= 0) { const c = STU.cls(r[ci]); o.class = c.class || (c.raw ? '?' + c.raw : ''); if (secShow(c.section) && !o.section) o.section = secShow(c.section); }   // '?' marks a class not understood, shown in the preview
       return o; });
   },
   /** a date as written in a sheet → yyyy-mm-dd, or '' if it cannot be understood.
@@ -420,6 +421,82 @@ const STU = {
     const ws = wb.Sheets[wb.SheetNames[0]]; const lines = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
     return STU.rowsFrom(lines);
   }
+};
+
+/* ---------- admission register as a PDF, to match with the paper register (v4M.3) ---------- */
+const SREG = {
+  /** all entries of the phone's copy, mistakes and temporary keys left out */
+  all() { const r = REG.get() || {}; return (r.students || []).concat(r.left || []).filter(s => !/^(DEL|X-)/.test(s.adm_no) && s.left_reason !== 'Entered by mistake'); },
+  n(s) { const v = parseInt(REG.num(s.adm_no), 10); return isFinite(v) && String(v) === REG.num(s.adm_no).replace(/^0+(?=\d)/, '') ? v : null; },
+  /** numbers already used in a register by students who moved up (kept in adm_history, e.g. "1202 (Primary register) until 03-12-2026") */
+  oldNums(reg) { const out = new Set(); SREG.all().forEach(s => String(s.adm_history || '').split(/;|\n/).forEach(h => { const m = /^\s*(\d+)\s*\((\w[\w ]*?) register\)/.exec(h); if (m && (!reg || REG.RN[reg] === m[2])) out.add(Number(m[1])); })); return out; },
+  /** gaps as "1043" or "1043–1047" */
+  gaps(nums, from, to) { const has = new Set(nums), out = []; let a = null;
+    for (let k = from; k <= to + 1; k++) { if (k <= to && !has.has(k)) { if (a === null) a = k; } else if (a !== null) { out.push(a === k - 1 ? String(a) : a + '–' + (k - 1)); a = null; } } return out; }
+};
+V.sreg = () => {
+  const regs = REG.regs(), r = REG.get();
+  if (!r) return `<div class="card"><h3>Print admission register</h3><p class="muted">${navigator.onLine ? 'Loading the register…' : 'The register has not been opened on this phone yet. Connect to the internet once and open this page again.'}</p></div>`;
+  if (!r.exists) return `<div class="card"><h3>Print admission register</h3><p class="muted">The register is empty. Enter the students first.</p></div>`;
+  return `<div class="card"><h3>Print admission register</h3>
+    <p class="muted">A PDF of the register as entered in the app, in admission-number order, to match line by line with the paper register. The last page lists numbers not found in the app.</p>
+    ${regs.length ? `<label>Register</label><div class="seg" id="srr">${regs.map((c, k) => `<button type="button" data-v="${c}" class="${k ? '' : 'on'}">${REG.RN[c]}</button>`).join('')}</div>` : ''}
+    <label>Students</label><div class="seg" id="srw"><button type="button" data-v="all" class="on">All</button><button type="button" data-v="on">On the roll</button><button type="button" data-v="left">Left</button></div>
+    <div class="row"><div><label>From admission No.</label><input id="srf" inputmode="numeric" placeholder="first"></div><div><label>To admission No.</label><input id="srt" inputmode="numeric" placeholder="last"></div></div>
+    <label>Details</label><div class="seg" id="srd"><button type="button" data-v="std" class="on">Standard (recommended)</button><button type="button" data-v="full">Full details</button></div>
+    <p class="muted" id="srdn"></p>
+    <div class="decide"><button class="btn" id="srgo">Make PDF</button></div>
+    <p class="muted">Students who left more than three years ago are not kept on the phone. Their numbers appear in the list of numbers not found.</p></div>`;
+};
+BIND.sreg = () => {
+  if (!REG.get()) { REG.refresh(true).then(() => { if (S.view === 'sreg' && REG.get()) render(); }); return; }
+  if (!$('#srgo')) return; REG.refresh();
+  const pick = id => { const b = document.querySelector(id + ' button.on'); return b ? b.dataset.v : ''; };
+  ['#srr', '#srw', '#srd'].forEach(id => { const g = $(id); if (g) g.querySelectorAll('button').forEach(b => b.onclick = () => { g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); note(); }); });
+  const note = () => { $('#srdn').innerHTML = pick('#srd') === 'full'
+    ? `<span class="msg w" style="display:block"><b>Full details</b> adds the father's or guardian's CNIC, mobile number and address. Keep the printout in the school office and do not share the file on WhatsApp.</span>`
+    : 'Standard: admission No., date of admission, name, father\'s name, date of birth, B-Form No., class, leaving details and SLC No. The father\'s CNIC, mobile and address are left out.'; };
+  note();
+  $('#srgo').onclick = async () => {
+    const reg = REG.regs().length ? pick('#srr') : '', who = pick('#srw'), full = pick('#srd') === 'full';
+    const f = parseInt($('#srf').value, 10), t = parseInt($('#srt').value, 10);
+    let list = SREG.all().filter(s => REG.split(s.adm_no).reg === reg)
+      .filter(s => who === 'all' || (who === 'left' ? s.status === 'Left' : s.status !== 'Left'));
+    if (isFinite(f)) list = list.filter(s => SREG.n(s) === null || SREG.n(s) >= f);
+    if (isFinite(t)) list = list.filter(s => SREG.n(s) === null || SREG.n(s) <= t);
+    list.sort((a, b) => (SREG.n(a) === null) - (SREG.n(b) === null) || (SREG.n(a) || 0) - (SREG.n(b) || 0) || REG.num(a.adm_no).localeCompare(REG.num(b.adm_no)));
+    if (!list.length) return toast('No students in this choice.');
+    try {
+      toast('Preparing the register…');
+      const i = inst() || {}, d = await PDFK.doc(true), W = d.internal.pageSize.getWidth(), dm = x => x ? dmy(String(x).slice(0, 10)) : '';
+      const regName = reg ? REG.RN[reg] + ' section register' : 'Admission register';
+      const title = () => { d.setFont('helvetica', 'bold'); d.setFontSize(12); d.text(PDFK.t(i.name || S.emis), W / 2, 11, { align: 'center' });
+        d.setFont('helvetica', 'normal'); d.setFontSize(9); d.text(PDFK.t(`EMIS ${S.emis} · ${regName} · ${who === 'on' ? 'students on the roll' : who === 'left' ? 'students who left' : 'all students'}${isFinite(f) || isFinite(t) ? ` · No. ${isFinite(f) ? f : '…'} to ${isFinite(t) ? t : '…'}` : ''} · as entered in the app on ${dm(today())}${full ? ' · FULL DETAILS: keep confidential' : ''}`), W / 2, 16, { align: 'center' }); };
+      title();
+      const cols = [{ h: 'Adm. No.', w: 15 }, { h: 'Date of admission', w: 19 }, { h: 'Name', w: full ? 30 : 40 }, { h: "Father's name", w: full ? 30 : 40 }, { h: 'Date of birth', w: 19 }, { h: 'B-Form No.', w: full ? 27 : 30 },
+        { h: 'Class', w: 12 }, { h: 'Date of leaving', w: 19 }, { h: 'Class at leaving', w: 13 }, { h: 'Reason', w: full ? 16 : 31 }, { h: 'SLC No.', w: full ? 13 : 18 }];
+      if (full) cols.push({ h: "Father's / guardian's CNIC", w: 30 }, { h: 'Mobile', w: 24 }, { h: 'Address', w: 26 });
+      const tw = cols.reduce((a, c) => a + c.w, 0), k = (W - 20) / tw; cols.forEach(c => { c.w *= k; });
+      const rows = list.map(s => { const row = [REG.num(s.adm_no), dm(s.adm_date), s.name || '', s.father_name || '', dm(s.dob), s.bform || s.bform_status || '',
+        s.status === 'Left' ? '' : (s.class || '') + secPart(s.section), s.status === 'Left' ? dm(s.left_date) : '', s.status === 'Left' ? s.left_class || '' : '', s.status === 'Left' ? s.left_reason || '' : '', s.slc_no || ''];
+        if (full) row.push(s.father_cnic || s.father_cnic_status || '', s.mobile || '', s.address || ''); return row; });
+      PDFK.table(d, { x: 10, y: 20, cols, rows, fs: full ? 7.2 : 7.6, top: 12, shade: (r, n) => n % 2 ? [246, 248, 247] : null });
+      // matching aid
+      d.addPage(); title(); let y = 24; d.setFontSize(10); d.setFont('helvetica', 'bold'); d.text('For matching with the paper register', 10, y); y += 7; d.setFont('helvetica', 'normal'); d.setFontSize(9);
+      const used = SREG.all().filter(s => REG.split(s.adm_no).reg === reg).map(SREG.n).filter(x => x !== null), old = [...SREG.oldNums(reg)], nums = used.concat(old);
+      const lo = isFinite(f) ? f : Math.min(...nums), hi = isFinite(t) ? t : Math.max(...nums), gaps = nums.length ? SREG.gaps(nums, lo, hi) : [];
+      const line = txt => { d.splitTextToSize(PDFK.t(txt), W - 20).forEach(l => { if (y > d.internal.pageSize.getHeight() - 14) { d.addPage(); y = 14; } d.text(l, 10, y); y += 5; }); y += 2; };
+      line(`Entries in this printout: ${list.length}. Numbers from ${lo} to ${hi}.`);
+      if (old.length) line(`Numbers used earlier by students who moved to the next section's register (kept in their record, counted as used): ${old.length}.`);
+      line(gaps.length ? `Numbers not found in the app (${gaps.reduce((a, g) => a + (g.includes('–') ? Number(g.split('–')[1]) - Number(g.split('–')[0]) + 1 : 1), 0)}): ${gaps.join(', ')}. Check each in the paper register: a child not yet entered in the app, a student who left more than three years ago, or a number not used.` : 'No number is missing in this range.');
+      const odd = list.filter(s => SREG.n(s) === null); if (odd.length) line(`Admission numbers that are not plain numbers (check the paper register): ${odd.map(s => REG.num(s.adm_no)).join(', ')}.`);
+      const on = SREG.all().filter(s => s.status !== 'Left').length, en = (D() || {}).enrolment || [], lm = en.map(x => x.month).sort().pop(), et = en.filter(x => x.month === lm).reduce((a, x) => a + Number(x.boys || 0) + Number(x.girls || 0), 0);
+      if (lm) line(`Students on the roll in the app (all registers): ${on}. Latest monthly enrolment (${lm.split('-').reverse().join('-')}): ${et}.${on < et ? ` ${et - on} still to be entered in the app.` : ''}`);
+      y += 6; line('Checked with the paper register by: ____________________   Signature: ______________   Date: ____________');
+      PDFK.footer(d, `${i.name || S.emis} · ${regName} · School Data system${full ? ' · confidential' : ''}`);
+      await PDFK.save(d, `Admission register ${S.emis}${reg ? ' ' + REG.RN[reg] : ''}`);
+    } catch (e) { toast(e.message || String(e)); }
+  };
 };
 
 /* ---------- printable admission form / record ---------- */

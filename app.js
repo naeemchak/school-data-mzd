@@ -858,6 +858,10 @@ BIND.emp = async arg => {
 };
 
 /* leaving service (v4K.1): retirement only by the DEO office; reaching 60 is applied by the app; other departures are reports approved by the DEO office */
+/** v4M.4: a section written as None, Nil, N/A, "-", "0" or "00" means no section; shown and printed as none */
+const SEC_NONE = /^(none|nil|null|n\/?a|no section|-+|0+)$/i;
+function secShow(x) { x = String(x == null ? '' : x).trim(); return SEC_NONE.test(x) ? '' : x; }
+function secPart(x, e) { const v = secShow(x); return v ? '-' + (e ? esc(v) : v) : ''; }
 const DEO_ROLE = () => ['DEO_OFFICE', 'ADMIN'].includes(role());
 V.depart = arg => {
   const deo = DEO_ROLE(), reasons = (deo ? ['Voluntary retirement', 'Retired on superannuation'] : []).concat(['Died', 'Resigned', 'Transferred outside District Muzaffarabad', 'Transferred to another department', 'Removed / terminated / term expired']);
@@ -1337,7 +1341,7 @@ const NAV = (() => {
         ...(isOffice ? [] : [
           { id: 'itimetable', label: 'Timetable', icon: 'timetable', on: ['timetable', 'ttprint'].includes(S.view), go: () => jump('timetable') },
           { id: 'iattendance', label: 'Attendance', icon: 'attendance', on: ['attendance', 'tatt', 'satt', 'attmonth'].includes(S.view), go: () => jump('attendance') },
-          { id: 'istudents', label: 'Students', icon: 'students', on: ['students', 'student', 'sleft', 'sprint', 'sregs'].includes(S.view), go: () => jump('students') },
+          { id: 'istudents', label: 'Students', icon: 'students', on: ['students', 'student', 'sleft', 'sprint', 'sregs', 'sreg'].includes(S.view), go: () => jump('students') },
           { id: 'ienrol', label: 'Enrolment', icon: 'enrol', on: S.view === 'enrol', go: () => jump('enrol') },
           { id: 'ifees', label: 'Fees', icon: 'fees', on: S.view === 'fees', go: () => jump('fees') },
           { id: 'iresults', label: 'Results', icon: 'results', on: ['results', 'marks', 'mksub', 'mkgrid', 'mresult'].includes(S.view), go: () => jump('results') },
@@ -1355,7 +1359,7 @@ const NAV = (() => {
       { id: 'posts', label: 'Posts', icon: 'posts', on: S.view === 'posts', go: () => jump('posts') },
       { id: 'timetable', label: 'Timetable', icon: 'timetable', on: ['timetable', 'ttprint'].includes(S.view), go: () => jump('timetable') },
       { id: 'attendance', label: 'Attendance', icon: 'attendance', on: ['attendance', 'tatt', 'satt', 'attmonth'].includes(S.view), go: () => jump('attendance') },
-      { id: 'students', label: 'Students', icon: 'students', on: ['students', 'student', 'withdraw', 'slc', 'simport', 'sleft', 'sprint', 'sregs', 'sfix'].includes(S.view), go: () => jump('students') },
+      { id: 'students', label: 'Students', icon: 'students', on: ['students', 'student', 'withdraw', 'slc', 'simport', 'sleft', 'sprint', 'sregs', 'sreg', 'sfix'].includes(S.view), go: () => jump('students') },
       { id: 'enrol', label: 'Enrolment', icon: 'enrol', on: S.view === 'enrol', go: () => jump('enrol') },
       { id: 'fees', label: primary ? 'Fees (by AEO)' : 'Fees', icon: 'fees', on: S.view === 'fees' || S.view === 'deposit', go: () => jump('fees') },
       { id: 'results', label: 'Results', icon: 'results', on: ['results', 'marks', 'mksub', 'mkgrid', 'mresult'].includes(S.view), go: () => jump('results') },

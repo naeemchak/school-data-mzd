@@ -148,7 +148,7 @@ const MK = {
 /* ---------- exam papers: attendance sheet and award list (blank or with the marks entered) ---------- */
 V.mpapers = () => {
   const c = MK.ctx(); if (!c.exam) return '<div class="card"><p>Choose the examination and class first.</p></div>';
-  return `<div class="card"><h2>Exam papers</h2><p class="muted">${esc(MK.title(c))} · Class ${esc(c.class)}${c.section ? '-' + esc(c.section) : ''}${c.group ? ' (' + esc(c.group) + ')' : ''}. A4 PDFs from the student register; work without internet.</p>
+  return `<div class="card"><h2>Exam papers</h2><p class="muted">${esc(MK.title(c))} · Class ${esc(c.class)}${secPart(c.section, 1)}${c.group ? ' (' + esc(c.group) + ')' : ''}. A4 PDFs from the student register; work without internet.</p>
     <label>Subject</label><select id="pps"></select>
     <div class="decide"><button class="btn" id="ppa">Attendance sheet</button><button class="btn alt" id="ppb">Award list (blank)</button><button class="btn alt" id="ppf">Award list (with marks)</button></div>
     <p class="muted">Attendance sheet: for the exam hall, with a column for each student's signature. Award list (blank): for the examiner to write the marks. Award list (with marks): the marks entered in the app, to be signed by the examiner and kept on file.</p></div>`;
@@ -210,7 +210,7 @@ V.mksub = arg => `<div class="card"><h2 id="mkt">Marks</h2><p class="muted" id="
 BIND.mksub = async arg => {
   const c = MK.ctx(), d = await MK.load(c), x = MK.subjects(c, d)[arg.k]; if (!x) return back();
   const st = MK.students(c, d);
-  $('#mkt').textContent = x.s; $('#mkn').textContent = `${MK.title(c)} · Class ${c.class}${c.section ? '-' + c.section : ''}${c.group ? ' · ' + c.group : ''} · ${x.kind === 'grade' ? 'grade A, B, C or D' : 'out of ' + x.max + ' · A for absent'}`;
+  $('#mkt').textContent = x.s; $('#mkn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · ${x.kind === 'grade' ? 'grade A, B, C or D' : 'out of ' + x.max + ' · A for absent'}`;
   $('#mkl').innerHTML = `<div class="mkrows">${st.map(s => `<div class="mkr"><span class="mkroll">${esc(s.roll_no || '')}</span><span class="grow"><b>${esc(s.name)}</b><small>${esc(REG.num(s.adm_no))}</small></span>
     ${x.kind === 'grade' ? `<select data-a="${esc(s.adm_no)}">${opts(['', 'A', 'B', 'C', 'D'], MK.val(d, c.exam, s.adm_no, x.s))}</select>` : `<input data-a="${esc(s.adm_no)}" value="${esc(MK.val(d, c.exam, s.adm_no, x.s))}" inputmode="decimal" autocomplete="off" maxlength="5">`}</div>`).join('')}</div>`;
   const ins = [...$('#mkl').querySelectorAll('[data-a]')];
@@ -234,7 +234,7 @@ V.mkgrid = () => `<div class="card"><h2>Marks · whole class</h2><p class="muted
   <div class="decide"><button class="btn" id="mgsv">Save all marks</button></div></div>`;
 BIND.mkgrid = async () => {
   const c = MK.ctx(), d = await MK.load(c), subs = MK.subjects(c, d), st = MK.students(c, d);
-  $('#mgn').textContent = `${MK.title(c)} · Class ${c.class}${c.section ? '-' + c.section : ''}${c.group ? ' · ' + c.group : ''} · A for absent; graded areas A–D. Tab or Enter moves to the next box.`;
+  $('#mgn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · A for absent; graded areas A–D. Tab or Enter moves to the next box.`;
   $('#mgt').innerHTML = `<thead><tr><th>Roll</th><th>Student</th>${subs.map(x => `<th title="${esc(x.s)}">${esc(x.s.length > 14 ? x.s.slice(0, 13) + '…' : x.s)}<br><small>${x.kind === 'grade' ? 'A–D' : '/' + x.max}</small></th>`).join('')}</tr></thead><tbody>
     ${st.map(s => `<tr><td>${esc(s.roll_no || '')}</td><td><b>${esc(s.name)}</b></td>${subs.map((x, j) => `<td><input data-a="${esc(s.adm_no)}" data-j="${j}" value="${esc(MK.val(d, c.exam, s.adm_no, x.s))}" maxlength="5" autocomplete="off"></td>`).join('')}</tr>`).join('')}</tbody>`;
   const ins = [...$('#mgt').querySelectorAll('input')];
@@ -257,7 +257,7 @@ V.mresult = () => `<div class="card"><h2>Class result</h2><p class="muted" id="m
   <div class="decide"><button class="btn" id="mrsv">Save decisions and remarks</button><button class="btn alt" id="mrcards">Result cards (PDF)</button><button class="btn alt" id="mrsheet">Class result sheet (PDF)</button></div></div>`;
 BIND.mresult = async () => {
   const c = MK.ctx(), d = await MK.load(c), R = MK.results(c, d), annual = /Term-2/.test(c.exam), posOn = CLASSES.indexOf(c.class) >= CLASSES.indexOf(MK.rules().position_from);
-  $('#mrn').textContent = `${MK.title(c)} · Class ${c.class}${c.section ? '-' + c.section : ''}${c.group ? ' · ' + c.group : ''} · pass mark ${MK.rules().pass_pct}% in every subject${posOn ? '' : ' · no position below Class ' + MK.rules().position_from}`;
+  $('#mrn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · pass mark ${MK.rules().pass_pct}% in every subject${posOn ? '' : ' · no position below Class ' + MK.rules().position_from}`;
   $('#mrt').innerHTML = `<thead><tr><th>Roll</th><th>Student</th><th class="num">Total</th><th class="num">%</th><th>Grade</th><th>Failed in</th><th>Result</th>${posOn ? '<th class="num">Position</th>' : ''}<th>Days / present</th><th>Remarks</th><th></th></tr></thead><tbody>
     ${R.map((r, k) => `<tr data-k="${k}"><td>${esc(r.s.roll_no || '')}</td><td><b>${esc(r.s.name)}</b>${r.missing ? `<div class="sub warn">${r.missing} subject${r.missing > 1 ? 's' : ''} not entered</div>` : ''}${r.t1missing ? `<div class="sub warn">Term-1 not entered in ${r.t1missing} subject${r.t1missing > 1 ? 's' : ''} (Term-2 counts alone)</div>` : ''}</td>
       <td class="num">${r.max ? fmtN(r.got) + ' / ' + fmtN(r.max) : '–'}</td><td class="num">${r.pct == null ? '–' : r.pct}</td><td>${esc(r.grade)}</td><td>${esc(r.failed.join(', '))}</td>
@@ -301,11 +301,16 @@ const MKP = {
         let y = MKP.head(doc, c, d0, 14, 'RESULT CARD');
         // student
         const s = r.s, L = 14, M = W / 2 + 4;
-        const kv = (l, v, x, yy, ur) => { doc.setFontSize(8); doc.setTextColor(100); doc.text(l, x, yy); doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(PDFK.t(v || '–'), x + 26, yy); doc.setFont('helvetica', 'normal'); if (ur) PDFK.ur(doc, ur, W / 2 - 2, yy - 1, 11, 'right'); };
-        kv('Student', s.name, L, y, s.name_ur); kv('Class', c.class + (s.section ? '-' + s.section : '') + (c.group ? ' (' + c.group + ')' : ''), M, y);
-        kv("Father's name", s.father_name, L, y + 7, s.father_name_ur); kv('Roll No.', s.roll_no, M, y + 7);
-        kv('Date of birth', dmy(s.dob), L, y + 14); kv('Admission No.', REG.long(s.adm_no), M, y + 14);
-        y += 21;
+        // v4M.4: the Urdu name has its own line under the English one, so the two never overlap; a long English name is set smaller to stay in its column
+        const kv = (l, v, x, yy, room) => { doc.setFontSize(8); doc.setTextColor(100); doc.text(l, x, yy); doc.setTextColor(0); doc.setFont('helvetica', 'bold');
+          const tx = PDFK.t(v || '–'); let fs = 10; doc.setFontSize(fs); while (room && fs > 7 && doc.getTextWidth(tx) > room) { fs -= 0.5; doc.setFontSize(fs); }
+          doc.text(tx, x + 26, yy); doc.setFont('helvetica', 'normal'); doc.setFontSize(10); };
+        const room = W / 2 - 4 - (L + 26), urLine = (ur, yy) => { if (!ur) return 0; PDFK.ur(doc, ur, L + 26 + room, yy + 4.2, 11, 'right'); return 5.5; };
+        let yl = y;
+        kv('Student', s.name, L, yl, room); kv('Class', c.class + secPart(s.section) + (c.group ? ' (' + c.group + ')' : ''), M, yl, W - 14 - M - 26); yl += urLine(s.name_ur, yl) + 7;
+        kv("Father's name", s.father_name, L, yl, room); kv('Roll No.', s.roll_no, M, yl); yl += urLine(s.father_name_ur, yl) + 7;
+        kv('Date of birth', dmy(s.dob), L, yl); kv('Admission No.', REG.long(s.adm_no), M, yl, W - 14 - M - 26);
+        y = yl + 7;
         // subjects: annual card shows Term-1, Term-2, annual (50:50), change since Term-1; every card the class average where 10+ sat
         const ann = annual, AV = avg.sub, hasAv = Object.keys(AV).length > 0, t1d = r.det.some(z => z.v1 !== '');
         const cols = [{ h: 'Subject', w: 64 }, { h: 'Max.', w: 13, align: 'right' }].concat(ann ? [{ h: 'Term-1', w: 15, align: 'right' }, { h: 'Term-2', w: 15, align: 'right' }, { h: 'Annual (T1+T2)/2', w: 19, align: 'right' }] : [{ h: 'Marks obtained', w: 22, align: 'right' }],
@@ -350,7 +355,7 @@ const MKP = {
         doc.setFontSize(6.6); doc.setTextColor(110);
         doc.text(doc.splitTextToSize(PDFK.t(`Grades: A+ 80% and above · A 70–79 · B 60–69 · C 50–59 · D 40–49 · E ${MK.rules().pass_pct}–39 · F below ${MK.rules().pass_pct}% (fail). Pass: ${MK.rules().pass_pct}% in every subject.${annual ? ' Annual marks per subject are the average of Term-1 and Term-2; absent in Term-2 is a fail.' : ''} Totals are rounded up to the next whole mark. Subjects and maximum marks: DCRD Scheme of Studies 2025.${hasAv ? ` Class average: all sections of Class ${c.class}; shown only where ${MK.AVG_MIN} or more students sat the subject.` : ''} Seal of the institution applied by hand.`), W - 28), 14, 281.5); doc.setTextColor(0);
       });
-      await PDFK.save(doc, `Result cards ${c.class}${c.section ? '-' + c.section : ''} ${MK.title(c)}${rows.length === 1 ? ' ' + rows[0].s.name : ''}`);
+      await PDFK.save(doc, `Result cards ${c.class}${secPart(c.section)} ${MK.title(c)}${rows.length === 1 ? ' ' + rows[0].s.name : ''}`);
     } catch (e) { toast(e.message || String(e)); }
   },
   urdu(annual, t1, avg) {
@@ -369,7 +374,7 @@ const MKP = {
       const st = MK.students(c, d).filter(s => s.status !== 'Left').sort((a, b) => Number(a.roll_no || 9999) - Number(b.roll_no || 9999) || a.name.localeCompare(b.name));
       if (!st.length) return toast('No students in this class');
       const doc = await PDFK.doc(false), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), D0 = D();
-      const cls = 'Class ' + c.class + (c.section ? '-' + c.section : '') + (c.group ? ' (' + c.group + ')' : '');
+      const cls = 'Class ' + c.class + secPart(c.section) + (c.group ? ' (' + c.group + ')' : '');
       subs.forEach((x, k) => {
         if (k) doc.addPage();
         let y = MKP.head(doc, c, D0, 12, kind === 'att' ? 'EXAMINATION ATTENDANCE SHEET' : 'AWARD LIST');
@@ -398,7 +403,7 @@ const MKP = {
         doc.setDrawColor(90); sg.forEach((l, j) => { const x0 = j ? W - 14 - 70 : 14; doc.line(x0, y, x0 + 70, y); doc.setFontSize(8.5); doc.text(l, x0 + 35, y + 4, { align: 'center' }); });
       });
       PDFK.footer(doc, `${kind === 'att' ? 'Examination attendance sheet' : kind === 'blank' ? 'Award list (blank)' : 'Award list: marks as entered in the School Data app'} · ${cls} · ${MK.title(c)} · printed ${dmy(today())}`);
-      await PDFK.save(doc, `${kind === 'att' ? 'Attendance sheet' : 'Award list'} ${c.class}${c.section ? '-' + c.section : ''} ${MK.title(c)}${subs.length === 1 ? ' ' + subs[0].s : ''}`);
+      await PDFK.save(doc, `${kind === 'att' ? 'Attendance sheet' : 'Award list'} ${c.class}${secPart(c.section)} ${MK.title(c)}${subs.length === 1 ? ' ' + subs[0].s : ''}`);
     } catch (e) { toast(e.message || String(e)); }
   },
   async sheet(c, d, R) {
@@ -406,7 +411,7 @@ const MKP = {
       const rows = R.filter(r => r.max); if (!rows.length) return toast('No marks entered yet');
       const doc = await PDFK.doc(true), W = doc.internal.pageSize.getWidth(), ms = MK.subjects(c, d).filter(x => x.kind === 'marks' && rows.some(r => MK.val(d, c.exam, r.s.adm_no, x.s) !== ''));
       const posOn = CLASSES.indexOf(c.class) >= CLASSES.indexOf(MK.rules().position_from);
-      let y = MKP.head(doc, c, D(), 10, 'CLASS RESULT SHEET · Class ' + c.class + (c.section ? '-' + c.section : '') + (c.group ? ' (' + c.group + ')' : ''));
+      let y = MKP.head(doc, c, D(), 10, 'CLASS RESULT SHEET · Class ' + c.class + secPart(c.section) + (c.group ? ' (' + c.group + ')' : ''));
       const head = ['Roll', 'Adm. No.', 'Student'].concat(ms.map(x => x.s + ' /' + x.max), ['Total', '%', 'Grade', 'Result'], posOn ? ['Pos.'] : []);
       const annual = /Term-2/.test(c.exam), avg = MK.avgs(c, d);
       const body = rows.map(r => [r.s.roll_no || '', REG.num(r.s.adm_no), r.s.name].concat(ms.map(x => { const z = r.det.find(q => q.x.s === x.s); return !z ? '–' : z.v2 === 'A' ? 'A' : annual ? MK.fm(z.r.mark) : z.v2; }), [fmtN(r.got) + '/' + fmtN(r.max), r.pct, r.grade, r.result], posOn ? [r.position || ''] : []));
@@ -416,7 +421,7 @@ const MKP = {
       const pass = rows.filter(r => !r.fails).length;
       PDFK.table(doc, { x: 10, y, cols, rows: body, fs: ms.length > 9 ? 6.5 : 7.5, top: 10, bold: (x, i) => i === rows.length, shade: (x, i) => i === rows.length ? [240, 243, 241] : null });
       PDFK.footer(doc, `${annual ? 'Annual marks: (Term-1 + Term-2) / 2 · ' : ''}${rows.length} students · passed ${pass} (${Math.round(pass * 100 / rows.length)}%) · pass mark ${MK.rules().pass_pct}% in every subject · ${dmy(today())}`);
-      await PDFK.save(doc, `Result sheet ${c.class}${c.section ? '-' + c.section : ''} ${MK.title(c)}`);
+      await PDFK.save(doc, `Result sheet ${c.class}${secPart(c.section)} ${MK.title(c)}`);
     } catch (e) { toast(e.message || String(e)); }
   }
 };
