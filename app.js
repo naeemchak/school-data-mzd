@@ -13,9 +13,17 @@ const STORE = {
   open() { return new Promise(res => { try { const r = indexedDB.open('sds', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null); } catch (e) { res(null); } }); },
   tx(mode, fn) { return new Promise(res => { try { const t = STORE.db.transaction('kv', mode), st = t.objectStore('kv'); const out = fn(st); t.oncomplete = () => res(out && out.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } }); },
   async init() {
-    STORE.db = typeof indexedDB !== 'undefined' ? await Promise.race([STORE.open(), new Promise(r => setTimeout(() => r(null), 4000))]) : null;
+    // v4M.5: a slow phone may take more than a few seconds to open the large storage; wait longer, and try again in the background
+    STORE.db = typeof indexedDB !== 'undefined' ? await Promise.race([STORE.open(), new Promise(r => setTimeout(() => r(null), 10000))]) : null;
     STORE.ok = !!STORE.db;
-    if (!STORE.ok) return;
+    if (!STORE.ok) { if (typeof indexedDB !== 'undefined') setTimeout(() => STORE.retry(), 5000); return; }
+    await STORE.load();
+  },
+  async retry() { if (STORE.ok) return; const db = await Promise.race([STORE.open(), new Promise(r => setTimeout(() => r(null), 20000))]); if (!db) return;
+    const kept = Object.assign({}, STORE.mem); STORE.db = db; STORE.ok = true; await STORE.load();
+    for (const k of Object.keys(kept)) if (!(k in STORE.mem) || /^_s_/.test(k)) { STORE.mem[k] = kept[k]; await STORE.tx('readwrite', st => st.put(kept[k], k)); }
+    STORE.session(); },
+  async load() {
     await new Promise(res => { try { const t = STORE.db.transaction('kv', 'readonly'), cur = t.objectStore('kv').openCursor();
       cur.onsuccess = () => { const c = cur.result; if (c) { STORE.mem[c.key] = c.value; c.continue(); } else res(); }; cur.onerror = () => res(); } catch (e) { res(); } });
     // one-time move of heavy items from localStorage (older versions kept everything there)
@@ -25,6 +33,20 @@ const STORE = {
     moved.forEach(lk => { try { localStorage.removeItem(lk); } catch (e) { } });
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()); } catch (e) { }
   },
+  /** v4M.5: the sign-in is also kept in the large storage, so a full small storage never signs the user out */
+  SESS: ['token', 'user', 'emis', 'last_code', 'operator', 'boot'],
+  keepSess(k, txt) { if (STORE.SESS.indexOf(k) < 0) return; STORE.mem['_s_' + k] = txt; if (STORE.ok) STORE.tx('readwrite', st => st.put(txt, '_s_' + k)); },
+  dropSess(k) { delete STORE.mem['_s_' + k]; if (STORE.ok) STORE.tx('readwrite', st => st.delete('_s_' + k)); },
+  session() { STORE.SESS.forEach(k => { const v = STORE.mem['_s_' + k]; if (v != null && (S[k] == null || S[k] === '')) { try { S[k] = JSON.parse(v); } catch (e) { } } }); },
+  /** room in the small storage, freed in order: copies that can be downloaded again, then old error notes, then screen settings. Waiting entries and the sign-in are never touched. */
+  relieve() { let n = STORE.freeLocal(); const drop = lk => { try { localStorage.removeItem(lk); n++; } catch (e) { } };
+    try { const e = JSON.parse(localStorage.getItem('sds_errors') || '[]'); if (e.length > 50) localStorage.setItem('sds_errors', JSON.stringify(e.slice(-50))); } catch (e) { }
+    const ks = []; try { for (let i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i)); } catch (e) { }
+    ks.filter(lk => (STORE.ok && lk === 'sds_boot') || /^sds_(reports_list|lru)$/.test(lk) || /^sds_(tt_|s_cls_|mk_ctx_|iband|inst_group|a_kind|il$)/.test(lk)).forEach(drop);
+    return n; },
+  /** sizes in the small storage, largest first (characters) */
+  small() { const out = []; let total = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i), n = (localStorage.getItem(k) || '').length + k.length; total += n; out.push([k.replace(/^sds_/, ''), n]); } } catch (e) { }
+    return { total, top: out.sort((a, b) => b[1] - a[1]).slice(0, 5) }; },
   touch(k) { if (!/^inst_/.test(k)) return; const u = LS.get('lru', {}); u[k] = Date.now(); const keys = Object.keys(u).sort((a, b) => u[b] - u[a]);
     keys.slice(STORE.MAXI).forEach(x => { if (x !== 'inst_' + S.emis && x !== 'inst_' + (S.user && S.user.scope)) { delete u[x]; LS.del(x); } }); LS.set('lru', u); },
   /** heavy copies to clear first when space runs short (never the entries waiting to be sent) */
@@ -39,22 +61,26 @@ const STORE = {
     try { if (STORE.ok) await STORE.tx('readwrite', st => st.clear()); } catch (e) { } STORE.mem = {};
   },
   async clearCopies() { const keep = ['inst_' + S.emis, 'inst_' + (S.user && S.user.scope)];
-    for (const k of Object.keys(STORE.mem)) if (keep.indexOf(k) < 0) LS.del(k); STORE.freeLocal(); LS.set('lru', {}); }
+    for (const k of Object.keys(STORE.mem)) if (keep.indexOf(k) < 0 && !/^_s_/.test(k)) LS.del(k); STORE.relieve(); LS.set('lru', {}); }
 };
 const LS = {
   get(k, d) {
-    if (BIG(k) && STORE.ok) { const v = STORE.mem[k]; try { return v != null ? JSON.parse(v) : d; } catch (e) { return d; } }
+    if (BIG(k) && (STORE.ok || k in STORE.mem)) { const v = STORE.mem[k]; try { return v != null ? JSON.parse(v) : d; } catch (e) { return d; } }
     try { const v = localStorage.getItem('sds_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   /** returns true when stored */
   set(k, v) {
     const txt = JSON.stringify(v);
     if (BIG(k) && STORE.ok) { STORE.mem[k] = txt; STORE.tx('readwrite', st => st.put(txt, k)); STORE.touch(k); return true; }
+    // v4M.5: without the large storage, large copies stay in memory for this session and never fill the small storage
+    if (BIG(k)) { STORE.mem[k] = txt; try { localStorage.removeItem('sds_' + k); } catch (e) { } return true; }
+    STORE.keepSess(k, txt);
     try { localStorage.setItem('sds_' + k, txt); return true; } catch (e) {
-      // space short: clear heavy copies (never the entries waiting to be sent) and try once more
-      STORE.freeLocal(); { try { localStorage.setItem('sds_' + k, txt); toast('The app\'s offline space was full: old copies of schools were cleared.'); return true; } catch (e2) { } }
-      if (!BIG(k)) toast('The app\'s offline space is full (not the phone\'s storage). Settings → Clear offline copies.');
+      // space short: free what can be downloaded again (never the entries waiting to be sent, never the sign-in) and try once more
+      STORE.relieve(); { try { localStorage.setItem('sds_' + k, txt); return true; } catch (e2) { } }
+      if (STORE.SESS.indexOf(k) >= 0 && STORE.ok) return true;   // kept in the large storage
+      toast('The app\'s offline space is full (not the phone\'s storage). Settings → Offline copies shows what fills it.');
       return false; } },
-  del(k) { if (BIG(k)) { delete STORE.mem[k]; if (STORE.ok) STORE.tx('readwrite', st => st.delete(k)); } try { localStorage.removeItem('sds_' + k); } catch (e) { } }
+  del(k) { if (BIG(k)) { delete STORE.mem[k]; if (STORE.ok) STORE.tx('readwrite', st => st.delete(k)); } if (STORE.SESS.indexOf(k) >= 0) STORE.dropSess(k); try { localStorage.removeItem('sds_' + k); } catch (e) { } }
 };
 const S = { operator: LS.get('operator', ''), token: LS.get('token'), user: LS.get('user'), boot: LS.get('boot'), emis: LS.get('emis'), view: 'home', arg: null, stack: [] };
 
@@ -162,7 +188,7 @@ async function sync() {
     S.busy = busy ? Date.now() : 0;
     { const rest = outbox().filter(o => !done[o.client_id]); S.unsaved = LS.set('outbox', rest) ? [] : (S.unsaved || []).filter(o => !done[o.client_id]); }
     if (Object.keys(done).length) { S.dashStale = true; if (typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); }   // figures change after a save
-    LS.set('errors', errs);
+    LS.set('errors', errs.slice(-50));
     if (j.results.some(x => !x.ok)) toast('Some entries were not accepted. See Home.');
     syncing = false;
     if (outbox().length && !busy) return sync();   // when busy, the minute timer sends again
@@ -1274,7 +1300,9 @@ V.settings = () => {
 };
 BIND.settings = () => {
   (async () => { const u = await STORE.usage(), el = $('#stu'); if (!el) return; const mb = x => (x / 1048576).toFixed(1) + ' MB';
-    el.textContent = (STORE.ok ? 'Large storage in use' : 'Basic storage only (this browser does not allow more)') + (u ? `: ${mb(u.usage || 0)} used of ${u.quota > 1e10 ? 'more than 10 GB' : mb(u.quota || 0)} available to the app.` : '.'); })();
+    const sm = STORE.small(), kb = n => Math.round(n / 1024) + ' KB';
+    el.innerHTML = esc((STORE.ok ? 'Large storage in use' : 'Large storage not available on this phone at the moment: copies are kept only while the app is open') + (u ? `: ${mb(u.usage || 0)} used of ${u.quota > 1e10 ? 'more than 10 GB' : mb(u.quota || 0)} available to the app.` : '.'))
+      + `<br>Small storage (limit about 5 MB): ${kb(sm.total)} used. Largest: ${sm.top.map(([k, n]) => esc(k) + ' ' + kb(n)).join(', ') || 'none'}.`; })();
   $('#stc').onclick = async () => { if (outbox().length) return toast('First let the waiting entries be sent (' + outbox().length + ').');
     if (!confirm('Clear the offline copies on this phone? Nothing is deleted on the server.')) return; await STORE.clearCopies(); toast('Offline copies cleared'); refreshInst(true); render(); };
   if ($('#hs')) $('#hs').onclick = () => {
@@ -1739,4 +1767,4 @@ BIND.logins = async () => {
 };
 
 /* ---------------- start ---------------- */
-STORE.init().then(() => { render(); if (S.token) { refreshBoot(); refreshInst(true); sync(); } });
+STORE.init().then(() => { STORE.session(); render(); if (S.token) { refreshBoot(); refreshInst(true); sync(); } });
