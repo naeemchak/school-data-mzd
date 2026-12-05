@@ -280,9 +280,79 @@ function render() {
   app.innerHTML = (V[S.view] || V.home)(S.arg);
   tileIcons(app);
   (BIND[S.view] || (() => { }))(S.arg);
+  LOCK.apply();
   showSync();
 }
 const BIND = {};
+
+/* ---------- v4M.7 edit lock: screens open for viewing; Edit unlocks the screen until it is left ----------
+   Officers: every institution screen except lists, approvals, reports and printing.
+   Schools: records only (staff record, student record, building profile, SMC member and meeting records); daily work stays open. */
+const LOCK = {
+  OFFICER_FREE: ['home', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms'],
+  SCHOOL_RECORDS: ['emp', 'student', 'building', 'smcm', 'smcmeet'],
+  VIEW_IDS: ['sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
+  VIEW_WORDS: /^(\s*(print|pdf|make pdf|download|csv|refresh|open|view|show|back|today|yesterday|close|cancel|result cards?|award list|exam papers|service statement|ag forms?|monthly register|see|more|less|next|previous|details)\b)/i,
+  openKey: null, obs: null,
+  key() { return S.view + '|' + (S.emis || '') + '|' + JSON.stringify(S.arg || null); },
+  /** a first entry, or a record opened for an approval decision, is never locked */
+  fresh() {
+    const a = S.arg || {};
+    if (a.mode === 'new' || a.review) return true;
+    if (S.view === 'emp') return !a.cnic;
+    if (S.view === 'smcm' || S.view === 'smcmeet') return !a.id;
+    if (S.view === 'building') { const d = D(); return !(d && d.facilities); }
+    return false;
+  },
+  applies() {
+    if (!S.token || role() === 'VIEWER' || LOCK.fresh()) return false;
+    if (role() === 'SCHOOL') return LOCK.SCHOOL_RECORDS.includes(S.view);
+    return !!S.emis && !LOCK.OFFICER_FREE.includes(S.view);
+  },
+  on() { return LOCK.applies() && LOCK.openKey !== LOCK.key(); },
+  isView(el) {
+    if (el.closest('.lockbar') || el.closest('[data-view]')) return true;
+    if (LOCK.VIEW_IDS.includes(el.id) || el.type === 'search' || el.classList.contains('search')) return true;
+    if (el.classList.contains('dtin') && el.previousElementSibling && LOCK.VIEW_IDS.includes(el.previousElementSibling.id)) return true;
+    if (el.tagName === 'BUTTON') return !!el.closest('.adq, #tts, #ttt, #scls, #fsec, #iseg, #ak, #csig') || LOCK.VIEW_WORDS.test(el.textContent || '');
+    return false;
+  },
+  /** fields read-only and choices fixed; new fields drawn later are caught by the observer */
+  freeze(root) {
+    root.querySelectorAll('button').forEach(el => { if (!el.dataset.lk && !LOCK.isView(el)) el.dataset.lk = '1'; });   // shown faded; a tap gives the note
+    root.querySelectorAll('input, select, textarea').forEach(el => { if (el.dataset.lk || LOCK.isView(el)) return; el.dataset.lk = '1';
+      if (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio' || el.type === 'file') el.disabled = true; else el.readOnly = true; });
+  },
+  apply() {
+    const app = $('#app'); if (LOCK.obs) { LOCK.obs.disconnect(); LOCK.obs = null; }
+    const k = LOCK.key(); if (LOCK.cur !== k) { if (LOCK.openKey !== k) LOCK.openKey = null; LOCK.cur = k; }   // leaving a screen locks it again
+    const on = LOCK.on(); document.body.classList.toggle('locked', on);
+    const old = app.querySelector('.lockbar'); if (old) old.remove();
+    if (!LOCK.applies()) return;
+    const bar = document.createElement('div'); bar.className = 'lockbar' + (on ? '' : ' open');
+    bar.innerHTML = on ? '<span><b>View only.</b> Nothing can be changed by mistake. To make a change, tap Edit.</span><button type="button" class="btn" id="lkedit">Edit</button>'
+      : '<span><b>Editing.</b> Changes can be made on this screen. It locks again when another screen is opened.</span><button type="button" class="btn alt" id="lkdone">Done</button>';
+    app.prepend(bar);
+    if (on) { $('#lkedit').onclick = () => { LOCK.openKey = LOCK.key(); render(); }; LOCK.freeze(app);
+      LOCK.obs = new MutationObserver(() => LOCK.freeze(app)); LOCK.obs.observe(app, { childList: true, subtree: true }); }
+    else $('#lkdone').onclick = () => { LOCK.openKey = null; render(); };
+  },
+  nudge() { const b = $('#app .lockbar'); if (b) { b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); } toast('View only: tap Edit to make a change.'); }
+};
+/** taps that would change data are stopped while the screen is locked; navigation, search, printing pass */
+document.addEventListener('click', e => {
+  if (!document.body.classList.contains('locked')) return;
+  const app = $('#app'), t = e.target; if (!app.contains(t) || t.closest('.lockbar')) return;
+  for (let n = t; n && n !== app; n = n.parentElement) {
+    if (/^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(n.tagName)) { if (LOCK.isView(n) || n.readOnly) return; break; }
+    const attr = n.getAttribute && n.getAttribute('onclick');
+    if (attr) { if (/\b(go|jump|back|print|PDF|window\.print)\s*\(/.test(attr)) return; break; }
+    if (n.onclick) { if (n.classList.contains('it') || n.tagName === 'A' || n.closest('[data-view]')) return; break; }
+    if (n.tagName === 'A') return;
+    if (n.parentElement === app) return;   // plain text or card
+  }
+  e.preventDefault(); e.stopPropagation(); LOCK.nudge();
+}, true);
 BIND.home = () => { if ($('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); };
 
 V.login = () => `
@@ -1197,6 +1267,13 @@ BIND.results = () => {
   const draw = async () => {
     const s = scheme(); if (!s) { $('#rt').innerHTML = ''; return; }
     const g = s.get(group());
+    // v4M.7: a class whose result is made from the marks of each student has no class summary to type
+    const ex = $('#rx').value, cl = $('#rc').value, fm = ((D() || {}).results || []).some(r => r.exam === ex && r.class === cl && (r.group || '') === group() && r.status === 'From marks');
+    const show = on => { ['#re', '#rs'].forEach(q => { const el = $(q); if (el) el.style.display = on ? '' : 'none'; }); const lb = $('#re') && $('#re').previousElementSibling; if (lb && lb.tagName === 'LABEL') lb.style.display = on ? '' : 'none'; };
+    if (fm) { show(false);
+      $('#rt').innerHTML = `<div class="msg n" id="rfm"><b>Class ${esc(cl)}${group() ? ' (' + esc(group()) + ')' : ''}, ${esc(ex)}: the result is already made from the marks of each student.</b> Nothing to enter here. To change it, correct the marks. <button type="button" class="btn alt" id="rfmgo">Open the marks of Class ${esc(cl)}</button></div>`;
+      $('#rfmgo').onclick = () => { MK.setCtx({ exam: ex, class: cl, section: '', group: group() }); go('marks'); }; return; }
+    show(true);
     let saved = [];
     if (navigator.onLine) { try { const j = await api('getResults', { emis: S.emis, exam: $('#rx').value, class: $('#rc').value, group: group() }); saved = j.rows || []; } catch (e) { } }
     saved.forEach(r => { if (!g.fixed.some(f => f[0] === r.subject) && !g.grades.includes(r.subject) && r.subject !== 'OVERALL' && !extra.some(x => x[0] === r.subject)) extra.push([r.subject, r.max_marks]); });
@@ -1222,6 +1299,7 @@ BIND.results = () => {
     const bad = rows.filter(r => r.mode === 'marks' && r.subject !== 'OVERALL' && B.reduce((s, b) => s + r[b], 0) > total);
     if (bad.length && !confirm(`In ${bad.map(b => b.subject).join(', ')} more students are entered than in OVERALL (${total}). Save anyway?`)) return;
     const p = { emis: S.emis, exam: $('#rx').value, class: $('#rc').value, group: group(), rows };
+    if (((D() || {}).results || []).some(r => r.exam === p.exam && r.class === p.class && (r.group || '') === p.group && r.status === 'From marks')) return toast('This class result is made from the marks of each student. Correct the marks instead.');
     queue('saveResults', p, `Results ${p.exam} Class ${p.class}`);
     const d = D(); d.results = d.results.filter(r => !(r.exam === p.exam && r.class === p.class && r.group === p.group)).concat([{ exam: p.exam, class: p.class, group: p.group, status: 'Not sent yet' }]);
     saveD(d); back();
