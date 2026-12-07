@@ -289,7 +289,7 @@ const BIND = {};
    Officers: every institution screen except lists, approvals, reports and printing.
    Schools: records only (staff record, student record, building profile, SMC member and meeting records); daily work stays open. */
 const LOCK = {
-  OFFICER_FREE: ['home', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms'],
+  OFFICER_FREE: ['slcp', 'home', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms'],
   SCHOOL_RECORDS: ['emp', 'student', 'building', 'smcm', 'smcmeet'],
   VIEW_IDS: ['stq', 'sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
   VIEW_WORDS: /^(\s*(print|pdf|make pdf|download|csv|refresh|open|view|show|back|today|yesterday|close|cancel|result cards?|award list|exam papers|service statement|ag forms?|monthly register|see|more|less|next|previous|details)\b)/i,
@@ -1472,7 +1472,7 @@ const NAV = (() => {
       { id: 'posts', label: 'Posts', icon: 'posts', on: S.view === 'posts', go: () => jump('posts') },
       { id: 'timetable', label: 'Timetable', icon: 'timetable', on: ['timetable', 'ttprint'].includes(S.view), go: () => jump('timetable') },
       { id: 'attendance', label: 'Attendance', icon: 'attendance', on: ['attendance', 'tatt', 'satt', 'attmonth'].includes(S.view), go: () => jump('attendance') },
-      { id: 'students', label: 'Students', icon: 'students', on: ['students', 'student', 'withdraw', 'slc', 'simport', 'sleft', 'sprint', 'sregs', 'sreg', 'sfix'].includes(S.view), go: () => jump('students') },
+      { id: 'students', label: 'Students', icon: 'students', on: ['students', 'student', 'withdraw', 'slc', 'simport', 'sleft', 'sprint', 'sregs', 'sreg', 'sfix', 'slcp'].includes(S.view), go: () => jump('students') },
       { id: 'enrol', label: 'Enrolment', icon: 'enrol', on: S.view === 'enrol', go: () => jump('enrol') },
       { id: 'fees', label: primary ? 'Fees (by AEO)' : 'Fees', icon: 'fees', on: S.view === 'fees' || S.view === 'deposit', go: () => jump('fees') },
       { id: 'results', label: 'Results', icon: 'results', on: ['results', 'marks', 'mksub', 'mkgrid', 'mresult'].includes(S.view), go: () => jump('results') },

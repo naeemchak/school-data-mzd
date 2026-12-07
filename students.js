@@ -68,7 +68,7 @@ V.students = () => {
     <div class="list moremenu noprint" id="smorel" ${S.smoreOpen ? '' : 'hidden'}>
       <div class="it tap" onclick="go('slc')"><div class="grow"><b>Receive a student from another school</b><div class="sub">By the leaving certificate number</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('simport')"><div class="grow"><b>Upload students from an Excel sheet</b><div class="sub">For first-time registration of the whole roll</div></div><span class="chev">›</span></div>
-      <div class="it tap" onclick="go('sleft')"><div class="grow"><b>Students who left</b><div class="sub">${((r || {}).left || []).length} in the last 3 years</div></div><span class="chev">›</span></div>
+      <div class="it tap" onclick="go('sleft')"><div class="grow"><b>Students who left</b><div class="sub">${((r || {}).left || []).length} in the last 10 years · leaving certificates</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sregs')"><div class="grow"><b>Admission registers kept</b><div class="sub">${REG.regs().length ? REG.regs().map(c => REG.RN[c]).join(', ') + ': separate number series' : 'One register for all classes'}</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sreg')"><div class="grow"><b>Print admission register (PDF)</b><div class="sub">To match with the paper register: by admission number, with missing numbers listed</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sprint',{blank:1})"><div class="grow"><b>Print blank admission form</b><div class="sub">For parents to fill by hand</div></div><span class="chev">›</span></div>
@@ -111,7 +111,7 @@ V.student = arg => {
   return `<form id="sf" class="card" autocomplete="off">
     <h2>${isNew ? (arg.prefill ? 'Admit transferred student' : 'New admission') : esc(s.name)}</h2>
     ${!isNew && !left && STU.missing(s).length ? `<div class="msg w"><b>Details still missing:</b> ${STU.missing(s).map(esc).join(' · ')}</div>` : ''}
-    ${left ? `<div class="msg w">Left on ${esc(dmy(s.left_date))} — ${esc(s.left_reason)}${s.left_detail ? ' (' + esc(s.left_detail) + ')' : ''}${s.slc_no ? ' · SLC No. ' + esc(s.slc_no) : ''}. Record is read-only.</div>` : ''}
+    ${left ? `<div class="msg w">Left on ${esc(dmy(s.left_date))} — ${esc(s.left_reason)}${s.left_detail ? ' (' + esc(s.left_detail) + ')' : ''}${s.slc_no ? ' · SLC No. ' + esc(s.slc_no) : ''}. Record is read-only.${s.left_reason !== 'Death' && s.left_reason !== 'Entered by mistake' ? `<div class="actrow" style="margin:10px 0 0"><button type="button" class="btn" onclick="go('slcp',{adm_no:'${esc(s.adm_no)}'})">School leaving certificate (PDF)</button></div>` : ''}</div>` : ''}
     <fieldset ${left ? 'disabled' : ''}>
     <h3>Admission</h3>
     <div class="row"><div>${isNew ? `<label>Admission No. *</label><input name="adm_no" value="" inputmode="text" autocomplete="off"><small class="muted" id="sregw">Continues the school register</small>`
@@ -537,3 +537,136 @@ V.sprint = arg => {
   </section>`;
 };
 BIND.sprint = () => { };
+
+/* ---------- v4M.10 school leaving certificate (A4 PDF with counterfoil) ---------- */
+const SLC_CONDUCT = ['Excellent', 'Good', 'Satisfactory'];
+const SLCP = {
+  left(adm_no) { return ((REG.get() || {}).left || []).find(x => x.adm_no === adm_no); },
+  numbered(s) { return /^\d/.test(String(s.slc_no || '')); },
+  /** whole numbers in words (thousand / hundred) */
+  num(n) {
+    const o = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const t = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    const two = x => x < 20 ? o[x] : t[Math.floor(x / 10)] + (x % 10 ? '-' + o[x % 10] : '');
+    const three = x => (x >= 100 ? o[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' and ' : '') : '') + (x % 100 || x < 100 ? two(x % 100) : '');
+    return n >= 1000 ? o[Math.floor(n / 1000)] + ' Thousand' + (n % 1000 ? (n % 1000 < 100 ? ' and ' : ' ') + three(n % 1000) : '') : three(n);
+  },
+  /** 2013-01-15 -> Fifteenth January, Two Thousand and Thirteen */
+  dateWords(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); if (!m) return '';
+    const ord = ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth', 'Eleventh', 'Twelfth', 'Thirteenth', 'Fourteenth', 'Fifteenth', 'Sixteenth', 'Seventeenth', 'Eighteenth', 'Nineteenth', 'Twentieth',
+      'Twenty-first', 'Twenty-second', 'Twenty-third', 'Twenty-fourth', 'Twenty-fifth', 'Twenty-sixth', 'Twenty-seventh', 'Twenty-eighth', 'Twenty-ninth', 'Thirtieth', 'Thirty-first'];
+    const mon = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return `${ord[+m[3]]} ${mon[+m[2] - 1]}, ${SLCP.num(+m[1])}`;
+  },
+  reason(s) { return s.left_reason === 'Transferred to another school' && (s.left_to_school || s.left_detail) ? 'Transferred to ' + (s.left_to_school || s.left_detail) : s.left_reason + (s.left_detail && s.left_reason !== 'Transferred to another school' ? ' (' + s.left_detail + ')' : ''); },
+  /** the certificate. dup: a copy printed on a later day than the original */
+  async pdf(s, ins, dup) {
+    const d = await PDFK.doc(false), W = d.internal.pageSize.getWidth(), L = 14, R = W - 14, today_ = dmy(today());
+    const T = v => PDFK.t(v == null ? '' : v), bold = (z, sz) => { d.setFont('helvetica', z ? 'bold' : 'normal'); if (sz) d.setFontSize(sz); };
+    const cls = s.left_class || s.class || '', no = s.slc_no, first = dmy(s.slc_printed_on || today());
+    // --- counterfoil (kept by the school)
+    bold(true, 9.5); d.text('COUNTERFOIL  (kept in the school record)', L, 13);
+    bold(false, 8.5); d.text(T(ins.name + ' · EMIS ' + S.emis), R, 13, { align: 'right' });
+    const cf = [['SLC No.', no + (dup ? '  (DUPLICATE, copy ' + (s.slc_copies || 2) + ')' : '')], ['Date of issue', dup ? today_ + ' (original ' + first + ')' : first], ['Admission No.', REG.num(s.adm_no)],
+      ['Name', s.name], ['Father\'s name', s.father_name], ['Date of birth', dmy(s.dob)], ['Class at leaving', cls + secPart(s.section)], ['Date of leaving', dmy(s.left_date)], ['Reason', SLCP.reason(s)], ['Conduct', s.slc_conduct]];
+    let y = 20; bold(false, 8.5);
+    cf.forEach(([k, v], i) => { const x = i % 2 ? W / 2 + 2 : L; if (i % 2 === 0 && i) y += 5.6; d.setTextColor(90); d.text(T(k), x, y); d.setTextColor(0); bold(true); d.text(d.splitTextToSize(T(v), 58)[0] || '', x + 30, y); bold(false); });
+    y += 10; d.setDrawColor(120); d.setLineWidth(0.2);
+    d.text('Received by (name, relation, CNIC, signature):', L, y); d.line(L + 72, y + 0.8, R - 62, y + 0.8); d.text('Head:', R - 58, y); d.line(R - 48, y + 0.8, R, y + 0.8);
+    y += 7; d.setLineDashPattern([1.5, 1.2], 0); d.line(6, y, W - 6, y); d.setLineDashPattern([], 0); bold(false, 7); d.setTextColor(120); d.text('cut here', W / 2, y - 1, { align: 'center' }); d.setTextColor(0);
+    // --- certificate
+    const top = y + 6;
+    if (dup) { d.saveGraphicsState(); d.setTextColor(232); bold(true, 78); d.text('DUPLICATE', W / 2, top + 150, { align: 'center', angle: 30 }); d.restoreGraphicsState(); d.setTextColor(0); }
+    bold(false, 8); d.setTextColor(80); d.text('Azad Government of the State of Jammu & Kashmir · Elementary & Secondary Education Department', W / 2, top + 4, { align: 'center' }); d.setTextColor(0);
+    bold(true, 15); d.text(T(ins.name), W / 2, top + 11, { align: 'center' });
+    bold(false, 8.5); d.text(T(`EMIS ${S.emis}${ins.halqa ? ' · ' + ins.halqa : ''} · District Muzaffarabad${ins.head_mobile ? ' · ' + ins.head_mobile : ''}`), W / 2, top + 16, { align: 'center' });
+    d.setFillColor(15, 74, 50); d.rect(L, top + 19, R - L, 9, 'F'); d.setTextColor(255); bold(true, 12); d.text('SCHOOL LEAVING CERTIFICATE', W / 2, top + 25.2, { align: 'center' }); d.setTextColor(0);
+    PDFK.ur(d, 'سکول لیونگ سرٹیفکیٹ', W / 2, top + 33, 12, 'center', true, '#0f4a32');
+    y = top + 41; bold(true, 10); d.text(T('Certificate No. ' + no), L, y); d.text(T('Date of issue: ' + (dup ? today_ : first)), R, y, { align: 'right' });
+    if (dup) { y += 5; bold(true, 9); d.setTextColor(180, 35, 24); d.text(T(`DUPLICATE (copy ${s.slc_copies || 2}) · original issued on ${first} · particulars as in the original`), W / 2, y, { align: 'center' }); d.setTextColor(0); }
+    y += 4;
+    const rows = [
+      ['Name of student', s.name, s.name_ur], ['Father\'s name', s.father_name, s.father_name_ur], ['B-Form / CRC No.', s.bform || ('Not available' + (s.bform_status ? ' (' + String(s.bform_status).toLowerCase() + ')' : ''))],
+      ['Date of birth (in figures)', dmy(s.dob)], ['Date of birth (in words)', SLCP.dateWords(s.dob)],
+      ['Admission No. and date of admission', REG.num(s.adm_no) + (REG.split(s.adm_no).reg ? ' (' + REG.RN[REG.split(s.adm_no).reg] + ' register)' : '') + '  ·  ' + dmy(s.adm_date)],
+      ['Class at admission', s.slc_adm_class || ''], ['Class at the time of leaving', cls + secPart(s.section)], ['Promoted to the next class', s.slc_promoted],
+      ['Last examination passed', s.slc_last_exam || '-'], ['Date of leaving', dmy(s.left_date)], ['Reason for leaving', SLCP.reason(s)],
+      ['School dues', s.slc_dues === 'Not cleared' ? 'Not cleared' : 'Cleared'], ['Conduct', s.slc_conduct]
+    ].filter(r => r[0] !== 'Class at admission' || r[1]);
+    const c1 = 68; d.setDrawColor(170); d.setLineWidth(0.25);
+    rows.forEach(([k, v, u]) => {
+      const lines = d.splitTextToSize(T(v), R - L - c1 - 4), h = Math.max(7.6, lines.length * 4.6 + 3.2) + (u ? 6 : 0);
+      d.rect(L, y, R - L, h); d.line(L + c1, y, L + c1, y + h);
+      bold(false, 9.5); d.setTextColor(70); d.text(T(k), L + 2, y + 5); d.setTextColor(0);
+      bold(true, 10.5); d.text(lines, L + c1 + 2.5, y + 5.2);
+      if (u) PDFK.ur(d, u, R - 2.5, y + lines.length * 4.6 + 5.6, 11.5, 'right', true);
+      y += h;
+    });
+    y += 6; bold(false, 9.5);
+    d.text(d.splitTextToSize('Certified that the particulars above are correct as recorded in the Admission and Withdrawal Register of this institution.', R - L), L, y);
+    y += 6; y += PDFK.urPara(d, 'تصدیق کی جاتی ہے کہ مندرجہ بالا کوائف اس ادارے کے رجسٹر داخلہ و خارج کے مطابق درست ہیں۔', L, y, R - L, 10.5);
+    y += 8; const sy = Math.max(y, 248);
+    d.setLineDashPattern([1, 1], 0); d.setDrawColor(150); d.rect(L + 32, sy - 4, 34, 24); d.setLineDashPattern([], 0); bold(false, 8); d.setTextColor(120); d.text('Seal', L + 49, sy + 9, { align: 'center' }); d.setTextColor(0);
+    PDFK.qr(d, `SLC ${no} | EMIS ${S.emis} | Adm ${REG.num(s.adm_no)} | DOB ${dmy(s.dob)}${dup ? ' | DUPLICATE' : ''}`, L, sy - 4, 24);
+    d.setDrawColor(60); d.line(R - 62, sy + 12, R, sy + 12); bold(true, 9.5); d.text('Head of Institution', R - 31, sy + 16.5, { align: 'center' });
+    bold(false, 8.5); d.text(T(ins.head_name || ''), R - 31, sy + 21, { align: 'center' });
+    bold(false, 7); d.setTextColor(100);
+    d.text(T('A government school of District Muzaffarabad can admit this student in the School Data app with the SLC No., this school\'s EMIS code and the date of birth.'), W / 2, 290, { align: 'center' });
+    d.setTextColor(0);
+    await PDFK.save(d, `SLC_${no}_${s.name}${dup ? '_DUPLICATE' : ''}`);
+  }
+};
+V.slcp = arg => {
+  const s = SLCP.left(arg.adm_no); if (!s) return '<div class="card"><p class="muted">This student is not among those who left on this phone. Open Students → More → Students who left.</p></div>';
+  if (s.left_reason === 'Death') return '<div class="card"><h2>School leaving certificate</h2><p class="muted">No leaving certificate is issued when the reason for leaving is death.</p></div>';
+  const done = !!s.slc_printed_on, later = done && today() > s.slc_printed_on;
+  const head = `<p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(REG.show(s.adm_no))} · left class ${esc(s.left_class || s.class)} on ${esc(dmy(s.left_date))}</p>`;
+  if (done) return `<div class="card"><h2>School leaving certificate</h2>${head}
+    <div class="msg ${later ? 'w' : 'n'}">Certificate No. <b>${esc(s.slc_no)}</b> was issued on ${esc(dmy(s.slc_printed_on))}. ${later ? 'A copy printed now is marked <b>DUPLICATE</b> and carries the same particulars.' : 'Printing again today gives the same certificate (not a duplicate).'}</div>
+    <div class="list"><div class="it"><div class="grow">Promoted to the next class<div class="sub">${esc(s.slc_promoted)}</div></div></div><div class="it"><div class="grow">Last examination passed<div class="sub">${esc(s.slc_last_exam || '—')}</div></div></div>
+    <div class="it"><div class="grow">School dues · Conduct<div class="sub">${esc(s.slc_dues)} · ${esc(s.slc_conduct)}</div></div></div></div>
+    <div class="decide"><button class="btn" id="slcgo">${later ? 'Print duplicate (PDF)' : 'Print certificate (PDF)'}</button></div></div>`;
+  const prom = s.left_reason === 'Passed out' ? 'Not applicable' : '';
+  return `<form id="slcf" class="card" autocomplete="off"><h2>School leaving certificate</h2>${head}
+    ${SLCP.numbered(s) ? `<div class="msg n">Certificate No. <b>${esc(s.slc_no)}</b> (given when the leaving was recorded).</div>` : `<div class="msg n">The next certificate number of the school will be given. This needs internet.</div>`}
+    <p class="muted">These particulars are printed once and kept: any later copy carries the same particulars and is marked DUPLICATE.</p>
+    <label>Class at admission (from the paper register, if known)</label><input name="adm_class" maxlength="20" placeholder="e.g. I">
+    <label>Promoted to the next class *</label><select name="promoted">${opts(['Yes', 'No', 'Not applicable'], prom, '— choose —')}</select>
+    <label>Last examination passed</label><input name="last_exam" maxlength="120" placeholder="e.g. Class IV, Annual 2025-26: Passed">
+    <label>School dues *</label><select name="dues">${opts(['Cleared', 'Not cleared'], 'Cleared')}</select>
+    <label>Conduct *</label><select name="conduct">${opts(SLC_CONDUCT, '', '— choose —')}</select>
+    <div class="decide"><button class="btn">Issue certificate (PDF)</button></div></form>`;
+};
+BIND.slcp = arg => {
+  const s0 = SLCP.left(arg.adm_no); if (!s0) return;
+  const run = async (p, btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      const s = SLCP.left(arg.adm_no), ins = inst(), day = today(); let rec = null, sent = false;
+      if (navigator.onLine) {
+        try { const j = await api('issueSlc', Object.assign({ emis: S.emis, adm_no: s.adm_no, printed_on: day }, p)); if (!j.ok) { toast(j.error || 'Not accepted'); return; } rec = j; sent = true; }
+        catch (e) { rec = null; }
+      }
+      if (!rec) {   // no internet: only a certificate that already has its number can be printed; the copy is recorded when the phone is online
+        if (!SLCP.numbered(s)) { toast('The certificate number needs internet. Try again when online.'); return; }
+        rec = s.slc_printed_on ? { slc_copies: String(day > s.slc_printed_on ? (Number(s.slc_copies) || 1) + 1 : (s.slc_copies || '1')) }
+          : { slc_conduct: p.conduct, slc_promoted: p.promoted, slc_last_exam: p.last_exam, slc_dues: p.dues, slc_adm_class: p.adm_class, slc_printed_on: day, slc_copies: '1' };
+      }
+      const r = REG.get(); const t = (r.left || []).find(x => x.adm_no === s.adm_no); Object.keys(rec).forEach(k => { if (/^slc_/.test(k)) t[k] = rec[k]; }); REG.set(r);
+      if (!sent) queue('issueSlc', Object.assign({ emis: S.emis, adm_no: s.adm_no, printed_on: day }, p), 'Leaving certificate: ' + REG.show(s.adm_no));
+      toast('Making the certificate…');
+      await SLCP.pdf(t, ins, Number(t.slc_copies) > 1);
+      render();
+    } catch (e) { toast(e.message || String(e)); }
+    finally { if (btn) btn.disabled = false; }
+  };
+  const go1 = $('#slcgo'); if (go1) go1.onclick = () => run({}, go1);
+  const f = $('#slcf'); if (!f) return;
+  f.onsubmit = e => {
+    e.preventDefault(); const q = n => f.querySelector(`[name="${n}"]`).value.trim();
+    if (!q('promoted')) return toast('Say whether the student was promoted to the next class');
+    if (!q('conduct')) return toast('Choose the conduct');
+    run({ adm_class: q('adm_class'), promoted: q('promoted'), last_exam: q('last_exam'), dues: q('dues'), conduct: q('conduct') }, f.querySelector('button'));
+  };
+};
