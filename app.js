@@ -143,7 +143,7 @@ function classesFor(level) {
 async function fetchT(url, opt, ms) {
   const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, t = ac ? setTimeout(() => ac.abort(), ms) : 0;
   try { return await fetch(url, Object.assign({}, opt, ac ? { signal: ac.signal } : {})); }
-  catch (e) { if (e && e.name === 'AbortError') { const x = new Error('Weak internet: no answer from the server. Showing the copy saved on this phone.'); x.weak = true; throw x; } throw e; }
+  catch (e) { if (e && e.name === 'AbortError') { const x = new Error('No answer from the server yet (busy, or a weak signal). Showing the copy saved on this phone.'); x.weak = true; throw x; } throw e; }
   finally { if (t) clearTimeout(t); }
 }
 async function api(action, payload) {
@@ -166,12 +166,15 @@ function queue(action, payload, label) {
   showSync(); sync();
 }
 let syncing = false;
+const SYNC_FIRST = { saveTeacherAttendance: 1, saveStudentAttendance: 1, markClosed: 1 };
 async function sync() {
   const ob = outbox();
   if (syncing || !ob.length || !navigator.onLine || !S.token) { showSync(); return; }
   syncing = true; showSync();
   try {
-    const r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, sent_ms: Date.now(), items: ob.slice(0, 25) }) }, 120000);   // not answered: entries stay and go again (the server ignores repeats)
+    // v4N: attendance goes first (it has a deadline), then everything else in the order it was entered
+    const first = o => SYNC_FIRST[o.action] ? 0 : 1, send = ob.map((o, i) => [o, i]).sort((a, b) => first(a[0]) - first(b[0]) || a[1] - b[1]).map(x => x[0]).slice(0, 25);
+    const r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, sent_ms: Date.now(), items: send }) }, 120000);   // not answered: entries stay and go again (the server ignores repeats)
     const j = await r.json();
     if (j.auth) { signOut(true); return; }
     if (!j.ok) throw new Error(j.error);
@@ -189,16 +192,19 @@ async function sync() {
     { const rest = outbox().filter(o => !done[o.client_id]); S.unsaved = LS.set('outbox', rest) ? [] : (S.unsaved || []).filter(o => !done[o.client_id]); }
     if (Object.keys(done).length) { S.dashStale = true; if (typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); }   // figures change after a save
     LS.set('errors', errs.slice(-50));
-    if (j.results.some(x => !x.ok)) toast('Some entries were not accepted. See Home.');
+    if (j.results.some(x => !x.ok && !(x.busy || /lock timeout|server busy|too many simultaneous/i.test(x.error || '')))) toast('Some entries were not accepted. See Home.');
+    else if (busy) toast('Server busy: ' + busy + ' entr' + (busy > 1 ? 'ies are' : 'y is') + ' safe on this phone and will be sent automatically. Do not enter again.');
     syncing = false;
-    if (outbox().length && !busy) return sync();   // when busy, the minute timer sends again
+    if (outbox().length && !busy) return sync();
+    if (busy) setTimeout(sync, 20000 + Math.floor(Math.random() * 40000));   // v4N: busy: try again in 20–60 s (phones spread out, not all at once)
     await refreshInst(true);
   } catch (e) { /* network trouble: keep everything, retry later */ }
   finally { syncing = false; showSync(); }
 }
 function showSync() {
   const n = outbox().length, el = $('#sync');
-  el.textContent = !S.token ? '' : n ? (navigator.onLine ? (syncing ? 'Sending ' + n + '…' : S.busy ? 'Server busy – will retry' : n + ' to send') : n + ' waiting · offline') : navigator.onLine ? '✓ Up to date' : 'Offline';
+  el.textContent = !S.token ? '' : n ? (navigator.onLine ? (syncing ? 'Sending ' + n + '…' : S.busy ? 'Server busy · ' + n + ' safe on phone' : n + ' waiting to send') : n + ' safe on phone · offline') : navigator.onLine ? '✓ Up to date' : 'Offline';
+  el.title = n ? n + ' entries are kept on this phone and will be sent automatically. Do not enter them again.' : '';
 }
 window.addEventListener('online', () => SCOPE.refresh(false));
 window.addEventListener('online', () => { showSync(); sync(); });
