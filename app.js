@@ -143,13 +143,27 @@ function classesFor(level) {
 async function fetchT(url, opt, ms) {
   const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, t = ac ? setTimeout(() => ac.abort(), ms) : 0;
   try { return await fetch(url, Object.assign({}, opt, ac ? { signal: ac.signal } : {})); }
-  catch (e) { if (e && e.name === 'AbortError') { const x = new Error('No answer from the server yet (busy, or a weak signal). Showing the copy saved on this phone.'); x.weak = true; throw x; } throw e; }
+  catch (e) { if (e && e.name === 'AbortError') { NET.add('to'); const x = new Error('No answer from the server yet (busy, or a weak signal). Showing the copy saved on this phone.'); x.weak = true; throw x; }
+    if (navigator.onLine) NET.add('net'); throw e; }
   finally { if (t) clearTimeout(t); }
+}
+/* v4N.3: requests that got no usable answer are counted on the phone and reported with the next successful send, so the Log
+   shows them ("PHONE NO ANSWER"): Google's page "too many scripts running" (html), failed connections (net), time-outs (to) */
+const NET = {
+  get() { return LS.get('netfail', null) || {}; },
+  add(k) { const n = NET.get(); n[k] = (n[k] || 0) + 1; if (!n.since) { const d = new Date(), p2 = x => String(x).padStart(2, '0'); n.since = `${p2(d.getDate())}-${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`; } LS.set('netfail', n); },
+  clear() { LS.del('netfail'); }
+};
+/** the answer as data; Google's own error page (not data) means its limit of requests at one time was reached */
+async function readJson(r) {
+  const t = await r.text();
+  try { return JSON.parse(t); }
+  catch (e) { NET.add('html'); const x = new Error('The server is at its limit of requests at one time. Entries are safe on this phone and will be sent automatically.'); x.limit = true; x.weak = true; throw x; }
 }
 async function api(action, payload, ms) {
   let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator }) }, ms || 20000); }
   catch (e) { if (e.weak) toast(e.message); throw e; }
-  const j = await r.json();
+  const j = await readJson(r);
   if (j.auth) { signOut(true); throw new Error(j.error); }
   return j;
 }
@@ -163,21 +177,29 @@ function queue(action, payload, label) {
     else alert('NOT SAVED: the app\'s offline space is full and there is no internet. Go to Settings → Clear offline copies, then enter it again.');
     return; }
   toast(navigator.onLine ? 'Saved. Sending…' : 'Saved on phone. Will be sent when internet is available.');
-  showSync(); sync();
+  showSync(); soonSync();
 }
 let syncing = false;
 const SYNC_FIRST = { saveTeacherAttendance: 1, saveStudentAttendance: 1, markClosed: 1 };
+/* v4N.3: entries that change only the school's own register, attendance or marks do not need the institution's data downloaded again */
+const QUIET = { saveTeacherAttendance: 1, saveStudentAttendance: 1, markClosed: 1, saveMarks: 1, saveResultDecisions: 1, saveStudent: 1, importStudents: 1, withdrawStudent: 1, promoteStudents: 1, changeAdmNo: 1, removeStudent: 1, saveTimetable: 1, issueSlc: 1, saveRegisters: 1 };
+const REG_ACTIONS = { saveStudent: 1, importStudents: 1, withdrawStudent: 1, promoteStudents: 1, changeAdmNo: 1, removeStudent: 1, issueSlc: 1, saveRegisters: 1 };
+/** v4N.3: an entry is sent 5–10 s after it is saved, so several entries made one after another go in one request */
+function soonSync(ms) { if (S.soon) return; S.soon = setTimeout(() => { S.soon = 0; sync(); }, ms == null ? 5000 + Math.floor(Math.random() * 5000) : ms); }
 async function sync() {
   const ob = outbox();
   if (syncing || !ob.length || !navigator.onLine || !S.token) { showSync(); return; }
+  if (Date.now() < (S.holdUntil || 0)) { showSync(); return; }   // v4N.3: waiting after the server could not answer
   syncing = true; showSync();
   try {
     // v4N: attendance goes first (it has a deadline), then everything else in the order it was entered
     const first = o => SYNC_FIRST[o.action] ? 0 : 1, send = ob.map((o, i) => [o, i]).sort((a, b) => first(a[0]) - first(b[0]) || a[1] - b[1]).map(x => x[0]).slice(0, 25);
-    const r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, sent_ms: Date.now(), items: send }) }, 120000);   // not answered: entries stay and go again (the server ignores repeats)
-    const j = await r.json();
+    const ph = NET.get(), r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, sent_ms: Date.now(), items: send, phone: (ph.html || ph.net || ph.to) ? ph : undefined }) }, 120000);   // not answered: entries stay and go again (the server ignores repeats)
+    const j = await readJson(r);
     if (j.auth) { signOut(true); return; }
     if (!j.ok) throw new Error(j.error);
+    if (ph.html || ph.net || ph.to) { const now = NET.get(); if ((now.html || 0) === (ph.html || 0) && (now.net || 0) === (ph.net || 0) && (now.to || 0) === (ph.to || 0)) NET.clear(); }   // reported
+    S.back = 0; S.holdUntil = 0;
     const done = {}, errs = LS.get('errors', []); let busy = 0;
     j.results.forEach(x => {
       // server busy (queue full): the entry stays on the phone and goes again next minute; never shown as rejected (v4J.2)
@@ -190,15 +212,20 @@ async function sync() {
     });
     S.busy = busy ? Date.now() : 0;
     { const rest = outbox().filter(o => !done[o.client_id]); S.unsaved = LS.set('outbox', rest) ? [] : (S.unsaved || []).filter(o => !done[o.client_id]); }
-    if (Object.keys(done).length) { S.dashStale = true; if (typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); }   // figures change after a save
+    const sentReg = send.some(o => done[o.client_id] && REG_ACTIONS[o.action]), sentInst = send.some(o => done[o.client_id] && !QUIET[o.action]);
+    if (Object.keys(done).length) { S.dashStale = true; if (sentReg && typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); }   // figures change after a save
     LS.set('errors', errs.slice(-50));
     if (j.results.some(x => !x.ok && !(x.busy || /lock timeout|server busy|too many simultaneous/i.test(x.error || '')))) toast('Some entries were not accepted. See Home.');
     else if (busy) toast('Server busy: ' + busy + ' entr' + (busy > 1 ? 'ies are' : 'y is') + ' safe on this phone and will be sent automatically. Do not enter again.');
     syncing = false;
     if (outbox().length && !busy) return sync();
     if (busy) setTimeout(sync, 20000 + Math.floor(Math.random() * 40000));   // v4N: busy: try again in 20–60 s (phones spread out, not all at once)
-    await refreshInst(true);
-  } catch (e) { /* network trouble: keep everything, retry later */ }
+    if (sentInst || Date.now() - LS.get('inst_at_' + S.emis, 0) > 10 * 60e3) await refreshInst(true);   // v4N.3: not after attendance or marks alone
+  } catch (e) {
+    // network trouble: keep everything. v4N.3: when the server could not answer, wait longer each time (about 20 s, 1 min, 3 min, at a random moment)
+    if (navigator.onLine) { S.back = Math.min((S.back || 0) + 1, 3); const wait = [20, 60, 180][S.back - 1] * 1000 * (0.6 + Math.random() * 0.8);
+      S.holdUntil = Date.now() + wait; if (e && e.limit) S.busy = Date.now(); setTimeout(() => { syncing = false; sync(); }, wait + 50); }
+  }
   finally { syncing = false; showSync(); }
 }
 function showSync() {
@@ -207,7 +234,8 @@ function showSync() {
   el.title = n ? n + ' entries are kept on this phone and will be sent automatically. Do not enter them again.' : '';
 }
 window.addEventListener('online', () => SCOPE.refresh(false));
-window.addEventListener('online', () => { showSync(); sync(); });
+window.addEventListener('online', () => { showSync(); S.holdUntil = 0; soonSync(Math.floor(Math.random() * 20000)); });   // v4N.3: phones coming back online do not all send at the same second
+document.addEventListener('visibilitychange', () => { if (document.hidden && outbox().length && navigator.onLine) { if (S.soon) { clearTimeout(S.soon); S.soon = 0; } sync(); } });   // leaving the app: send now
 window.addEventListener('offline', showSync);
 setInterval(sync, 60000);
 
@@ -226,7 +254,7 @@ async function refreshInst(silent, again) {
     const j = await api('getInstitution', { emis }, first ? 60000 : 20000);
     if (j.ok) {
       // keep local entries that are still in the outbox on top of server data
-      if (S.emis === emis) { saveD(j); S.instErr = ''; S.instLoading = false; if (first || !silent || ['staff', 'enrol', 'fees', 'posts', 'home'].includes(S.view)) render(); }
+      if (S.emis === emis) { saveD(j); LS.set('inst_at_' + emis, Date.now()); S.instErr = ''; S.instLoading = false; if (first || !silent || ['staff', 'enrol', 'fees', 'posts', 'home'].includes(S.view)) render(); }
       return;
     }
     why = j.error || 'The server did not send the data.';
@@ -393,7 +421,7 @@ function bindLogin() {
     $('#lb').disabled = true;
     try {
       const r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'login', payload: { code: $('#lc').value.trim(), pin: $('#lp').value.trim() } }) }, 30000);
-      const j = await r.json();
+      const j = await readJson(r);
       if (!j.ok) throw new Error(j.error);
       // a different login on this device: copies left by the earlier one are cleared first (v4M); unsent entries of the earlier login cannot be sent by this one
       { const last = LS.get('last_code', ''); if (last && last !== j.user.code) { const ob = outbox(); await STORE.wipe(); if (ob.length) toast(ob.length + ' unsent entries of the previous login were cleared.'); } }
@@ -1874,4 +1902,4 @@ BIND.logins = async () => {
 };
 
 /* ---------------- start ---------------- */
-STORE.init().then(() => { STORE.session(); render(); if (S.token) { refreshBoot(); refreshInst(true); sync(); } });
+STORE.init().then(() => { STORE.session(); render(); if (S.token) { refreshBoot(); refreshInst(true); soonSync(2000 + Math.floor(Math.random() * 13000)); } });   // v4N.3: sending starts 2–15 s after opening

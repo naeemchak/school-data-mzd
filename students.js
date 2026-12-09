@@ -357,7 +357,8 @@ const STU = {
     const csv = '﻿' + [head.map(q).join(','), ex.map(q).join(',')].join('\r\n') + '\r\n';
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'Students_' + S.emis + '.csv'; a.click();
   },
-  mapHead(h) { const k = String(h || '').trim().toLowerCase(); if (k === 'register') return 'adm_reg'; const hit = IMPORT_COLS.find(c => c[1].toLowerCase() === k || c[0] === k || c[1].toLowerCase().split('*')[0].trim() === k.split('*')[0].split('(')[0].trim()); return hit ? hit[0] : null; },
+  /* v4N.1: a sheet opened in the wrong encoding keeps the BOM as ï»¿ and the quotes round the heading */
+  mapHead(h) { const k = String(h || '').replace(/\ufeff|ï»¿/g, '').trim().replace(/^["']+|["']+$/g, '').trim().toLowerCase(); if (k === 'register') return 'adm_reg'; const hit = IMPORT_COLS.find(c => c[1].toLowerCase() === k || c[0] === k || c[1].toLowerCase().split('*')[0].trim() === k.split('*')[0].split('(')[0].trim()); return hit ? hit[0] : null; },
   parseCsv(text) {
     const lines = []; let row = [], cell = '', q = false; text = text.replace(/^﻿/, '');
     for (let i = 0; i < text.length; i++) { const ch = text[i];
@@ -380,7 +381,9 @@ const STU = {
       throw new Error('the headings "Admission No.*" and "Student name*" were not found in the first rows of the file' + (seen.length ? ' (first cells found: ' + seen.join(', ') + ')' : ' (the file looks empty)') + '. Download the sheet again and paste the students under its headings.'); }
     lines = lines.slice(at).map(STU.splitRow);
     const head = lines[0].map(STU.mapHead);
-    return lines.slice(1).filter(r => r.some(v => String(v).trim()) && !/^EXAMPLE/i.test(String(r[head.indexOf('adm_no')] || ''))).map(r => { const o = {}; head.forEach((k, j) => { if (k && k !== 'class') o[k] = STU.cell(r[j], k); }); if ('section' in o) o.section = secShow(o.section);   // v4M.4: None / Nil / 00 in the sheet means no section
+    // v4N.1: rows with no admission No., name, father's name or date of birth are left out (e.g. a religion or address dragged down past the last student)
+    const core = ['adm_no', 'name', 'father_name', 'dob'].map(k => head.indexOf(k)).filter(j => j >= 0);
+    return lines.slice(1).filter(r => core.some(j => String(r[j] == null ? '' : r[j]).trim()) && !/^EXAMPLE/i.test(String(r[head.indexOf('adm_no')] || ''))).map(r => { const o = {}; head.forEach((k, j) => { if (k && k !== 'class') o[k] = STU.cell(r[j], k); }); if ('section' in o) o.section = secShow(o.section);   // v4M.4: None / Nil / 00 in the sheet means no section
       const ci = head.indexOf('class');
       if (ci >= 0) { const c = STU.cls(r[ci]); o.class = c.class || (c.raw ? '?' + c.raw : ''); if (secShow(c.section) && !o.section) o.section = secShow(c.section); }   // '?' marks a class not understood, shown in the preview
       return o; });
