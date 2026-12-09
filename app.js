@@ -146,8 +146,8 @@ async function fetchT(url, opt, ms) {
   catch (e) { if (e && e.name === 'AbortError') { const x = new Error('No answer from the server yet (busy, or a weak signal). Showing the copy saved on this phone.'); x.weak = true; throw x; } throw e; }
   finally { if (t) clearTimeout(t); }
 }
-async function api(action, payload) {
-  let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator }) }, 20000); }
+async function api(action, payload, ms) {
+  let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator }) }, ms || 20000); }
   catch (e) { if (e.weak) toast(e.message); throw e; }
   const j = await r.json();
   if (j.auth) { signOut(true); throw new Error(j.error); }
@@ -216,15 +216,31 @@ const instKey = e => 'inst_' + e;
 const D = () => LS.get(instKey(S.emis), null);
 const saveD = d => { const old = (!d.register || !d.att || !d.tt) ? D() : null; if (old && !d.register && old.register) d.register = old.register; if (old && !d.att && old.att) d.att = old.att; if (old && !d.tt && old.tt) d.tt = old.tt;   // the student register lives beside the institution record
   LS.set(instKey(S.emis), d); };
-async function refreshInst(silent) {
+/* v4N.1: the first download of an institution waits up to 60 s (a refresh, 20 s), tries once more by itself, and shows the real reason if it fails */
+async function refreshInst(silent, again) {
   if (!S.emis || !navigator.onLine) return;
+  const first = !D(), emis = S.emis;
+  if (first) { if (S.instFetch === emis) return; S.instFetch = emis; S.instErr = ''; S.instLoading = true; if (S.view === 'home' && $('#instmsg')) $('#instmsg').outerHTML = instMsg(); }   // one first download at a time
+  let why = '';
   try {
-    const j = await api('getInstitution', { emis: S.emis });
+    const j = await api('getInstitution', { emis }, first ? 60000 : 20000);
     if (j.ok) {
       // keep local entries that are still in the outbox on top of server data
-      saveD(j); if (!silent || ['staff', 'enrol', 'fees', 'posts', 'home'].includes(S.view)) render();
+      if (S.emis === emis) { saveD(j); S.instErr = ''; S.instLoading = false; if (first || !silent || ['staff', 'enrol', 'fees', 'posts', 'home'].includes(S.view)) render(); }
+      return;
     }
-  } catch (e) { }
+    why = j.error || 'The server did not send the data.';
+  } catch (e) { why = e.weak ? 'The server did not answer within a minute (busy, or a weak signal).' : 'No connection to the server (' + (e.message || 'network error') + ').'; }
+  finally { if (first && S.instFetch === emis) S.instFetch = ''; }
+  if (!first || S.emis !== emis) return;
+  if (!again && !S.instRetry) S.instRetry = setTimeout(() => { S.instRetry = 0; if (!D() && S.emis === emis) refreshInst(true, true); }, 15000);   // one more try by itself
+  S.instErr = why; S.instLoading = !!S.instRetry; if (S.view === 'home') render();
+}
+/** the notice on the home screen while an institution's data is not on the phone yet */
+function instMsg() {
+  if (S.instLoading && !S.instErr) return '<div class="msg" id="instmsg">Downloading this institution\'s data… This can take up to a minute when the server is busy. Please keep the app open.</div>';
+  return `<div class="msg w" id="instmsg">Data for this institution has not been downloaded yet.${S.instErr ? `<br><b>Reason:</b> ${esc(S.instErr)}` : navigator.onLine ? '' : ' Connect to the internet once.'}
+    ${S.instLoading ? '<br><span class="muted">Trying again in a few seconds…</span>' : navigator.onLine ? '<br><button class="btn" onclick="refreshInst()">Try again</button>' : ''}</div>`;
 }
 async function refreshBoot() {
   if (!navigator.onLine) return;
@@ -426,7 +442,7 @@ V.home = () => {
   ${ret.length ? `<div class="card"><h2>Returned for correction (${ret.length})</h2>${ret.map(x => `<div class="msg w"><b>${esc(x.what)}</b><br>${esc(x.remark || 'No reason given')}<div class="muted">${esc(x.by)} · ${esc(x.on)}</div></div>`).join('')}
   <p class="muted">Correct the entry and save it again; it then goes back for approval.</p></div>` : ''}
   ${tReq ? `<div class="card"><b>${tReq} transfer request(s) for your staff need your confirmation.</b><br><button class="btn" onclick="go('staff')">Open staff</button></div>` : ''}
-  ${d ? '' : '<div class="msg w">Data for this institution has not been downloaded yet. Connect to the internet once.</div>'}
+  ${d ? '' : instMsg()}
   <div id="dash"></div>
   <h2 class="db-entry">Enter and update data <span>EMIS ${esc(S.emis)}${i.halqa ? ', ' + esc(i.halqa) : ''}${i.aeo_circle ? ', ' + esc(i.aeo_circle) : ''}</span></h2>
   <div class="tiles">
@@ -1550,9 +1566,9 @@ const SCOPE = (() => {
 // officers: keep the offline copy fresh; when offline and an institution is not cached, use it
 (function () {
   const origRefresh = refreshInst;
-  window.refreshInst = async function (silent) {
+  window.refreshInst = async function (silent, again) {
     if (S.emis && !navigator.onLine && !D() && role() !== 'SCHOOL') { const d = await SCOPE.institution(S.emis); if (d) { saveD(d); render(); } return; }
-    return origRefresh(silent);
+    return origRefresh(silent, again);
   };
 })();
 if (S.token) setTimeout(() => SCOPE.refresh(false), 4000);

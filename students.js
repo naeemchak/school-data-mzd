@@ -25,7 +25,7 @@ const REG = {
   async refresh(force) {
     if (!navigator.onLine || !S.emis) return;
     const cur = REG.get(); if (!force && cur && Date.now() - (cur.at || 0) < 10 * 60e3) return;
-    try { const j = await api('getRegister', { emis: S.emis, left: 1 }); if (j.ok) { j.at = Date.now(); REG.set(j); } } catch (e) { }
+    try { const j = await api('getRegister', { emis: S.emis, left: 1 }, cur ? 20000 : 60000); if (j.ok) { j.at = Date.now(); REG.set(j); } } catch (e) { }   // v4N.1: the first download may take up to a minute
   },
   students() { const r = REG.get(); return r ? r.students : []; },
   /* separate admission registers (v4M): stored key "M-968"; the school sees and prints the bare number with the register named */
@@ -366,8 +366,20 @@ const STU = {
     if (cell || row.length) { row.push(cell); lines.push(row); }
     return STU.rowsFrom(lines);
   },
+  /** v4N.1: the heading row is looked for in the first 15 rows; a row held in one cell ("a,b,c" or "a;b;c", as some phone apps save a CSV) is split first */
+  splitRow(r) { r = (r || []).map(v => v == null ? '' : v); const filled = r.filter(v => String(v).trim() !== '');
+    if (filled.length === 1 && /[,;\t]/.test(String(filled[0]))) { const t = String(filled[0]), sep = t.indexOf('\t') >= 0 ? '\t' : (t.split(';').length > t.split(',').length ? ';' : ',');
+      return STU.parseLine(t, sep); } return r; },
+  parseLine(t, sep) { const out = []; let cell = '', q = false; for (let i = 0; i < t.length; i++) { const ch = t[i];
+      if (q) { if (ch === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; } else if (ch === '"') q = true; else if (ch === sep) { out.push(cell); cell = ''; } else cell += ch; }
+    out.push(cell); return out; },
+  headAt(lines) { for (let k = 0; k < Math.min(15, lines.length); k++) { const h = STU.splitRow(lines[k]).map(STU.mapHead); if (h.includes('adm_no') && h.includes('name')) return k; } return -1; },
   rowsFrom(lines) {
-    const head = (lines[0] || []).map(STU.mapHead); if (!head.includes('adm_no') || !head.includes('name')) throw new Error('the first row must be the headings from the downloaded sheet');
+    const at = STU.headAt(lines);
+    if (at < 0) { const seen = STU.splitRow(lines.find(r => (r || []).some(v => String(v).trim())) || []).filter(v => String(v).trim()).slice(0, 4).map(v => '"' + String(v).trim().slice(0, 25) + '"');
+      throw new Error('the headings "Admission No.*" and "Student name*" were not found in the first rows of the file' + (seen.length ? ' (first cells found: ' + seen.join(', ') + ')' : ' (the file looks empty)') + '. Download the sheet again and paste the students under its headings.'); }
+    lines = lines.slice(at).map(STU.splitRow);
+    const head = lines[0].map(STU.mapHead);
     return lines.slice(1).filter(r => r.some(v => String(v).trim()) && !/^EXAMPLE/i.test(String(r[head.indexOf('adm_no')] || ''))).map(r => { const o = {}; head.forEach((k, j) => { if (k && k !== 'class') o[k] = STU.cell(r[j], k); }); if ('section' in o) o.section = secShow(o.section);   // v4M.4: None / Nil / 00 in the sheet means no section
       const ci = head.indexOf('class');
       if (ci >= 0) { const c = STU.cls(r[ci]); o.class = c.class || (c.raw ? '?' + c.raw : ''); if (secShow(c.section) && !o.section) o.section = secShow(c.section); }   // '?' marks a class not understood, shown in the preview
@@ -422,7 +434,9 @@ const STU = {
   async readXlsx(file) {
     if (!window.XLSX) { await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = res; s.onerror = () => rej(new Error('could not load the Excel reader; save the file as CSV UTF-8 instead')); document.head.appendChild(s); }); }
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });            // dates arrive as Excel day numbers and are converted in STU.date (no time-zone shift)
-    const ws = wb.Sheets[wb.SheetNames[0]]; const lines = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+    // v4N.1: the sheet holding the headings is used, whichever position it has in the file
+    const all = wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }));
+    const lines = all.find(l => STU.headAt(l) >= 0) || all[0] || [];
     return STU.rowsFrom(lines);
   }
 };
