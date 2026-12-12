@@ -44,7 +44,8 @@ const REG = {
   remove(adm_no, upd) { const r = REG.get(); if (!r) return; const i = r.students.findIndex(x => x.adm_no === adm_no); if (i >= 0) { const s = Object.assign(r.students[i], upd, { status: 'Left' }); r.students.splice(i, 1); (r.left = r.left || []).push(s); REG.set(r); } },
   /** a school may correct the admission number or remove a wrong entry until 31-01-2027 (first registration period), then within 30 days of entering it; officers at any time */
   FIX_UNTIL: '2027-01-31',
-  isNewRec(s) { if (role() !== 'SCHOOL' || s._pending || today() <= REG.FIX_UNTIL) return true; const d = String(s.created_on || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) && (new Date(today()) - new Date(d)) / 864e5 <= 30; },
+  isNewRec(s) { if (role() !== 'SCHOOL' || s._pending || today() <= REG.FIX_UNTIL || (s.fix_until && s.fix_until >= today())) return true;   // fix_until: correction allowed by the officer (v4N.5)
+    const d = String(s.created_on || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) && (new Date(today()) - new Date(d)) / 864e5 <= 30; },
   /** counts for the enrolment return, same rule as the server */
   counts(month) {
     const out = {}; const all = REG.students().concat(((REG.get() || {}).left || []));
@@ -211,8 +212,12 @@ BIND.student = arg => {
 V.sfix = arg => {
   const s = REG.students().find(x => x.adm_no === arg.adm_no); if (!s) return '<div class="card"><p class="muted">Not found.</p></div>';
   const head = `<div class="card"><h2>Correct a record</h2><p class="muted"><b>${esc(s.name)}</b> ${rel(s.gender)} ${esc(s.father_name)} · Adm. ${esc(REG.show(s.adm_no))} · Class ${esc(s.class)}</p>`;
-  if (!REG.isNewRec(s)) return head + `<div class="msg w">This student was entered more than 30 days ago, so the school can no longer change the admission number or remove the entry.
-    Ask the supervising officer (AEO for primary schools, DDEO for middle schools, DEO office for high schools). The officer can correct it from their own login.</div></div>`;
+  if (!REG.isNewRec(s)) { const asked = ((D() && D().corrections) || []).find(c => c.kind === 'student' && c.ref === s.adm_no && c.status === 'Pending');
+    return head + `<div class="msg w">This student was entered more than 30 days ago, so the school can no longer change the admission number or remove the entry by itself.</div></div>
+    ${asked ? `<div class="card"><div class="msg n">Correction asked on ${esc(dmy(String(asked.requested_on).slice(0, 10)))}: waiting for the supervising officer.</div></div>` : `<form id="fxq" class="card"><h3>Ask to correct</h3><p class="muted">The supervising officer (AEO for primary schools, DDEO for middle schools, DEO office for high schools) sees the request. If allowed, this record opens for correction for 7 days.</p>
+      <label>What is to be corrected? *</label><input name="what" placeholder="e.g. admission number should be 612; or: duplicate of Adm. 512">
+      <label>Reason *</label><input name="why" placeholder="e.g. typing mistake, as in the paper register">
+      <div class="decide"><button class="btn">Send the request</button></div></form>`}`; }
   const rule = role() !== 'SCHOOL' ? 'Officers can correct any record of their schools.' : today() <= REG.FIX_UNTIL ? 'Schools can correct any record until 31-01-2027. After that, only within 30 days of entering the student.' : 'Allowed within 30 days of entering the student. After that, ask the supervising officer.';
   return head + `<p class="muted">${rule} Every correction is noted on the record.</p></div>
     <form id="fxa" class="card"><h3>Wrong admission number</h3><p class="muted">Write the number as it is in the admission register. It must not be used by another student. Attendance, marks and result decisions already entered move to the new number.</p>
@@ -224,6 +229,11 @@ V.sfix = arg => {
       <div class="decide"><button class="btn warn">Remove this entry</button></div></form>`;
 };
 BIND.sfix = arg => {
+  if ($('#fxq')) $('#fxq').onsubmit = ev => { ev.preventDefault(); const f = formData($('#fxq'));   // v4N.5: ask the officer
+    if (!f.what.trim() || !f.why.trim()) return toast('Write what is to be corrected and the reason');
+    queue('requestCorrection', { emis: S.emis, kind: 'student', ref: arg.adm_no, what: f.what.trim(), reason: f.why.trim() }, 'Correction asked: Adm. ' + REG.show(arg.adm_no));
+    const d = D(); if (d) { d.corrections = (d.corrections || []).concat([{ kind: 'student', ref: arg.adm_no, status: 'Pending', what: f.what.trim(), label: 'Adm. ' + REG.show(arg.adm_no), requested_on: today() }]); saveD(d); }
+    toast('Sent to the supervising officer'); back(); };
   if (!$('#fxa')) return;
   $('#fxa').onsubmit = e => { e.preventDefault(); const num = $('#fxa').querySelector('[name=nw]').value.trim().toUpperCase(), rg = $('#fxa').querySelector('[name=rg]'), reg = rg ? rg.value : REG.split(arg.adm_no).reg;
     if (!/^\d{1,6}[A-Z\-\/]?\d{0,4}$/.test(num)) return toast('Admission No.: digits, optionally with a suffix');

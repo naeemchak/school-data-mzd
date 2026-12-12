@@ -55,6 +55,7 @@ const STORE = {
   async usage() { try { const e = await navigator.storage.estimate(); return e; } catch (e) { return null; } },
   /** every copy of data on this device (v4M): on sign-out, and when a different login signs in on the same device. Settings and the device tag stay. */
   async wipe() {
+    try { await DIST.wipe(); } catch (e) { }   // v4N.4
     for (const k of Object.keys(STORE.mem)) LS.del(k);
     const ks = []; try { for (let i = 0; i < localStorage.length; i++) { const lk = localStorage.key(i); if (lk && lk.startsWith('sds_') && !/^sds_(operator|devtag|errors)$/.test(lk)) ks.push(lk); } } catch (e) { }
     ks.forEach(lk => { try { localStorage.removeItem(lk); } catch (e) { } });
@@ -328,6 +329,8 @@ function render() {
   if (S.view === 'home' && role() !== 'SCHOOL' && !S.emis) { app.innerHTML = V.picker(); bindPicker(); showSync(); return; }
   if (!S.emis && role() !== 'SCHOOL' && S.view === 'impl') { app.innerHTML = V.impl(); BIND.impl(); showSync(); return; }
   app.innerHTML = (V[S.view] || V.home)(S.arg);
+  { const dd = S.emis && D(); if (dd && dd.district && !['settings', 'about', 'institutions', 'search', 'reports', 'report', 'approvals'].includes(S.view))   // v4N.4: say plainly when a screen comes from the district copy
+    app.insertAdjacentHTML('afterbegin', `<div class="msg n" id="distnote">From the district copy of ${esc(dmy(String(dd.generated || '').slice(0, 10)))} ${esc(String(dd.generated || '').slice(11, 16))}${navigator.onLine ? ', while the latest record loads' : ' (no internet)'}. "Details missing" lists are not shown in this copy.</div>`); }
   tileIcons(app);
   (BIND[S.view] || (() => { }))(S.arg);
   LOCK.apply();
@@ -403,7 +406,20 @@ document.addEventListener('click', e => {
   }
   e.preventDefault(); e.stopPropagation(); LOCK.nudge();
 }, true);
-BIND.home = () => { if ($('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); };
+BIND.home = () => { if ($('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); if ($('#schpend')) SCHPEND.show(); };
+/* v4N.5: an officer inside a school sees what of that school waits for his decision, and decides from there */
+const SCHPEND = {
+  async show() {
+    const el = $('#schpend'), E = S.emis; if (!el || !navigator.onLine) return;
+    if (!S.pendingItems || Date.now() - (S.pendingAt || 0) > 120e3) { try { const j = await api('listPending', {}); if (j.ok) { S.pendingItems = (j.items || []).map((x, k) => Object.assign(x, { _k: k })); S.pendingAt = Date.now(); S.boot.pending = S.pendingItems.length; LS.set('boot', S.boot); } } catch (e) { return; } }
+    if (S.emis !== E || !$('#schpend')) return;
+    const mine = (S.pendingItems || []).filter(x => x.emis === E).sort((a, b) => String(a.submitted_on).localeCompare(String(b.submitted_on)));
+    const age = x => { const d = String(x.submitted_on || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? Math.floor((Date.parse(today()) - Date.parse(d)) / 864e5) : 0; };
+    $('#schpend').innerHTML = mine.length ? `<div class="card task"><h2>Waiting for your approval: ${mine.length}</h2><div class="list">${mine.map(x => { const a = age(x);
+      return `<div class="it tap" onclick="SCHPEND.open(${x._k})"><div class="grow"><span class="pill">${KIND[x.sheet] || x.sheet}</span><div class="sub">${esc(x.what)}</div></div><span class="age ${a > 3 ? 'late' : ''}">${a < 1 ? 'today' : a + (a === 1 ? ' day' : ' days')}</span><span class="chev">›</span></div>`; }).join('')}</div></div>` : '';
+  },
+  open(k) { const x = S.pendingItems.find(i => i._k === k); if (!x) return; x._school = S.emis; go('review', x); }
+};
 
 V.login = () => `
   <div class="card"><h2>Sign in</h2><div class="ur">لاگ ان: ادارے کا EMIS کوڈ اور PIN</div>
@@ -466,10 +482,14 @@ V.home = () => {
   const isOffice = i.level === 'Office';
   const ret = (d && d.returned) || [];
   const tReq = ((d && d.transfersOut) || []).filter(t => t.status === 'Awaiting outgoing institution').length;
+  const tAcc = ((d && d.transfersIn) || []).filter(t => t.status === 'Awaiting receiving institution').length;
+  const fixes = ((d && d.corrections) || []).filter(c => c.status === 'Pending' || String(c.decided_on || '').slice(0, 10) >= new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10)).slice(-8).reverse();
   return `${errorsCard()}
   ${ret.length ? `<div class="card"><h2>Returned for correction (${ret.length})</h2>${ret.map(x => `<div class="msg w"><b>${esc(x.what)}</b><br>${esc(x.remark || 'No reason given')}<div class="muted">${esc(x.by)} · ${esc(x.on)}</div></div>`).join('')}
   <p class="muted">Correct the entry and save it again; it then goes back for approval.</p></div>` : ''}
-  ${tReq ? `<div class="card"><b>${tReq} transfer request(s) for your staff need your confirmation.</b><br><button class="btn" onclick="go('staff')">Open staff</button></div>` : ''}
+  ${tReq + tAcc ? `<div class="card"><b>${tReq ? tReq + ' transfer request(s) for your staff need your confirmation. ' : ''}${tAcc ? tAcc + ' transferred employee(s) to accept the joining.' : ''}</b><br><button class="btn" onclick="go('staff')">Open staff</button></div>` : ''}
+  ${officer && S.emis && i.level !== 'Office' ? '<div id="schpend"></div>' : ''}
+  ${fixes.length ? `<div class="card"><h2>Correction requests</h2>${fixes.map(c => `<div class="it"><div class="grow"><b>${esc(c.label || '')}</b><div class="sub">${esc(c.what || '')}</div>${c.decision_remark ? `<div class="sub">${esc(c.decision_remark)}</div>` : ''}</div><span class="badge ${c.status === 'Refused' ? 'w' : /Allowed/.test(c.status) ? 'ok' : 'n'}">${esc(c.status === 'Allowed' && c.open_until ? 'Allowed until ' + dmy(c.open_until) : c.status)}</span></div>`).join('')}</div>` : ''}
   ${d ? '' : instMsg()}
   <div id="dash"></div>
   <h2 class="db-entry">Enter and update data <span>EMIS ${esc(S.emis)}${i.halqa ? ', ' + esc(i.halqa) : ''}${i.aeo_circle ? ', ' + esc(i.aeo_circle) : ''}</span></h2>
@@ -557,15 +577,25 @@ V.staff = () => {
   const out = (d.transfersOut || []).filter(t => t.status === 'Awaiting outgoing institution').map(t =>
     `<div class="it"><div class="grow"><b>${esc(t.name)}</b> · ${esc(t.designation)}<div class="sub">Requested by ${esc(t.to_name)} · order ${esc(t.order_no)}${t.order_date ? ' dt ' + esc(dmy(t.order_date)) : ''} · joined there ${esc(dmy(t.joined_on))}</div>
      <button class="btn" onclick="tresp('${esc(t.id)}','confirm')">Confirm relieving</button><button class="btn warn" onclick="tresp('${esc(t.id)}','reject')">Reject</button></div></div>`).join('');
+  // v4N.5: transfers started by the outgoing institution: accept the joining here
+  const acc = (d.transfersIn || []).filter(t => t.status === 'Awaiting receiving institution' && t.id).map(t =>
+    `<div class="it" id="ta_${esc(t.id)}"><div class="grow"><b>${esc(t.name)}</b> · ${esc(t.designation)}<div class="sub">From ${esc(t.from_name)} · order ${esc(t.order_no)}${t.order_date ? ' dt ' + esc(dmy(t.order_date)) : ''} · relieved ${esc(dmy(t.relieved_on))}</div>
+     <label>Post joined against *</label><select name="post"><option value="">— choose —</option>${(d.posts || []).map(p => `<option value="${esc(p.post_id)}">${esc(p.designation)} (BPS-${esc(p.bps)})</option>`).join('')}</select>
+     <label>Basis, if the post is of another job title</label><select name="pl"><option value="">Own job title / not applicable</option>${BASES.map(b => `<option>${b}</option>`).join('')}</select>
+     <label>Joined on *</label><input type="date" name="joined" value="${today()}">
+     <button class="btn" onclick="tacc('${esc(t.id)}','accept')">Accept joining</button><button class="btn warn" onclick="tacc('${esc(t.id)}','reject')">Has not joined</button></div></div>`).join('');
+  const sentOut = (d.transfersOut || []).filter(t => t.status === 'Awaiting receiving institution');
   // this institution's own requests
-  const inc = (d.transfersIn || []).filter(t => t.status !== 'Completed').slice(-10).reverse().map(t =>
+  const inc = (d.transfersIn || []).filter(t => t.status !== 'Completed' && t.status !== 'Awaiting receiving institution').slice(-10).reverse().map(t =>
     `<div class="it"><div class="grow"><b>${esc(t.name)}</b> from ${esc(t.from_name)}<div class="sub">${esc(t.status)}${t.remark ? ' · ' + esc(t.remark) : ''}</div>
      ${t.id ? `<div class="sub">${t.outgoing_by ? '✓' : '…'} Outgoing institution · ${t.out_approved_by ? '✓' : '…'} Its officer · ${t.approved_by ? '✓' : '…'} Our officer</div>` : ''}</div>
      <span class="badge ${/Rejected/.test(t.status) ? 'w' : ''}">${/Rejected/.test(t.status) ? 'Rejected' : 'In process'}</span></div>`).join('');
   // v4M.9: tasks first, then actions, then the list; staff not on posts and incoming transfers as one-line openers
   const ctn = (d.community || []).length, ctl = ctn ? `<div class="list">${d.community.map(c => `<div class="it tap" onclick="go('ct',{id:'${esc(c.id)}'})"><div class="grow"><b>${esc(c.name)}</b> <span class="muted">${rel(c.gender)} ${esc(c.father_name)}</span><div class="sub">${(c.kind || 'Community Teacher') === 'Community Teacher' ? 'Community Teacher' + (c.subject ? ' · ' + esc(c.subject) : '') : esc(c.job || c.kind) + ' · ' + esc(c.kind)}${c.paid_by ? ' · paid from ' + esc(c.paid_by) : ''}${c.honorarium ? ' · Rs ' + esc(c.honorarium) : ''}</div></div><span class="badge ${c.status === 'Approved' || c.status === 'Accepted' ? 'o' : c.status === 'Returned' ? 'w' : 'n'}">${c.status === 'Approved' || c.status === 'Accepted' ? 'Verified' : c.status === 'Returned' ? 'Returned' : 'Not yet verified'}</span><span class="chev">›</span></div>`).join('')}</div>` : '';
   const nIn = (d.transfersIn || []).filter(t => t.status !== 'Completed').length;
-  return `${out ? `<div class="card task" id="trout"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
+  return `${acc ? `<div class="card task" id="tracc"><h2>Transferred to your institution: accept the joining</h2><p class="muted">The outgoing institution has relieved these employees under a transfer order. Choose the post each one joins against and the joining date. The record comes here when the officers approve.</p><div class="list">${acc}</div></div>` : ''}
+  ${sentOut.length ? `<div class="msg n">Transfer sent, waiting for the receiving institution to accept the joining: ${sentOut.map(t => `<b>${esc(t.name)}</b> → ${esc(t.to_name)}`).join(', ')}.</div>` : ''}
+  ${out ? `<div class="card task" id="trout"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
   <div class="card"><h2>Staff (${d.employees.length})</h2>
   <div class="actrow"><button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button><button class="btn alt" onclick="go('receive')">Receive transferred employee</button></div>
   ${pend.length ? `<div class="msg w">${pend.length} staff entr${pend.length > 1 ? 'ies' : 'y'} waiting to be sent.</div>` : ''}
@@ -615,6 +645,8 @@ const DUTY = ['On duty', 'Attached out to another institution / office', 'Attach
 const MODE = ['Initial recruitment (PSC)', 'Initial recruitment (testing agency)', 'Initial recruitment (departmental committee)', 'Promotion from BPS-1 (quota)', "Deceased employee's family quota", 'Other'];
 const BPS = Array.from({ length: 22 }, (_, k) => String(k + 1));
 const PLACEMENTS = ['Against own post', 'Posted against another post', 'Appointed against another post'];
+const OUT_OFFICE = 'Transferred to an institution or office not under DEO (Male) Muzaffarabad';   // v4N.5
+const OUT_OFFICES = ['DEO (Female) Muzaffarabad', 'Divisional Director Schools office', 'Directorate / DPI office', 'Secretariat E&SE', 'DCRD / Elementary college', 'Another district', 'Other'];
 const CHARGES = ['Additional charge', 'Current charge'];
 const BASES = ['Current charge basis', 'Officiating basis', 'Against another post of the same scale'];
 const BASIS_HELP = { 'Current charge basis': 'Posted by order against a vacant higher post; draws own scale. The post is shown as vacant.', 'Officiating basis': 'Holds the higher post pending the selection board; draws the scale of the post. The post counts as filled.', 'Against another post of the same scale': 'Another job title of the same BPS (e.g. Subject Specialist working as Headmaster).' };
@@ -820,6 +852,15 @@ V.emp = arg => {
     : `<button class="btn full" id="es">${isNew ? 'Save employee' : 'Save changes'}</button>
   ${isNew ? '' : e.dep_pending ? `<div class="msg w">Leaving service reported (${esc(e.dep_pending)}): waiting for the DEO office. The employee stays on the post until then.</div>`
     : role() === 'VIEWER' ? '' : `<button class="btn warn" onclick="go('depart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">${DEO_ROLE() ? 'Record retirement / death / leaving service' : 'Report death / resignation / leaving the district'}</button>`}`}
+  ${!isNew && e.cnic && !e.dep_pending && !e.attached_here && role() !== 'VIEWER' && e.emis === S.emis ? (() => { const open = ((D() && D().transfersOut) || []).find(t => t.cnic === e.cnic && /^Awaiting/.test(t.status));
+    return open ? `<div class="msg n">Transfer to <b>${esc(open.to_name)}</b> in process (${esc(open.status.toLowerCase())}).</div>` : `<button class="btn alt" id="trgo" onclick="go('trstart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">Transfer to another school or office of this district</button>`; })() : ''}
+  ${!isNew && e.cnic && role() !== 'VIEWER' && e.emis === S.emis ? (() => { const asked = ((D() && D().corrections) || []).find(c => c.kind === 'cnic' && c.ref === e.cnic && c.status === 'Pending');
+    if (asked) return `<div class="msg n">CNIC correction asked (${esc(asked.what)}): waiting for the DEO office.</div>`;
+    const direct = e.verified !== 'Verified' || DEO_ROLE();
+    return `<details class="fixbox" id="cnfix"><summary><b>${direct ? 'Correct CNIC' : 'Ask to correct the CNIC'}</b></summary>
+    <p class="muted">${direct ? 'The CNIC is changed in the staff record, postings, promotions, transfers, leaving reports and the daily attendance at once. The old number is noted on the record.' : 'This record is verified, so the DEO office allows the correction. Once allowed, the CNIC is changed everywhere at once.'}</p>
+    <label>Correct CNIC *</label><input id="cnnew" inputmode="numeric" placeholder="12345-1234567-1"><label>Reason *</label><input id="cnwhy" placeholder="e.g. typing mistake; as on the CNIC card">
+    <button type="button" class="btn alt" onclick="CNFIX.send('${esc(e.cnic)}','${esc(e.name)}',${direct})">${direct ? 'Correct CNIC' : 'Send to the DEO office'}</button></details>`; })() : ''}
   ${!isNew && e.cnic && e.post_id && !e.attached_to && !e.attached_here && role() !== 'VIEWER' && e.emis === S.emis ? `<details class="fixbox" id="atfix"><summary><b>Attached here, not on our post?</b></summary>
     <p class="muted">If this person holds a post at another institution and draws his salary there, but works here under an attachment order, the record is moved to that post and shown here as attached. This post becomes vacant again. The DEO office approves.</p>
     ${ATTF.fields()}<label>Remarks</label><input name="att_remark"><button type="button" class="btn alt" onclick="ATTF.send('${esc(e.cnic)}','${esc(e.name)}')">Send to the DEO</button></details>` : ''}
@@ -848,8 +889,57 @@ const ATTF = {
     if (!confirm(name + ' will be shown as attached here from the parent institution, and this post becomes vacant, once the DEO office approves. Send?')) return;
     queue('correctToAttached', Object.assign({ cnic }, a), 'Attached, not on our post: ' + name); toast('Sent to the DEO office'); back(); }
 };
+/* v4N.5: correcting a CNIC (directly before verification or by the DEO office; otherwise asked) */
+const CNFIX = {
+  send(cnic, name, direct) {
+    const d = String($('#cnnew').value || '').replace(/\D/g, ''), why = String($('#cnwhy').value || '').trim();
+    if (d.length !== 13) return toast('The CNIC must have 13 digits'); if (!why) return toast('Give the reason');
+    const to = d.slice(0, 5) + '-' + d.slice(5, 12) + '-' + d.slice(12); if (to === cnic) return toast('That is the same CNIC');
+    if (direct) {
+      if (!confirm('Change the CNIC of ' + name + ' from ' + cnic + ' to ' + to + ' in every record?')) return;
+      queue('changeCnic', { cnic, new_cnic: to, reason: why, emis: S.emis }, 'CNIC corrected: ' + name);
+      const dd = D(); if (dd) { const x = dd.employees.find(y => y.cnic === cnic); if (x) x.cnic = to; saveD(dd); }
+      toast('CNIC corrected'); S.stack.pop(); back(); return;
+    }
+    queue('requestCorrection', { emis: S.emis, kind: 'cnic', ref: cnic, new_value: to, reason: why }, 'CNIC correction asked: ' + name);
+    const dd = D(); if (dd) { dd.corrections = (dd.corrections || []).concat([{ kind: 'cnic', ref: cnic, status: 'Pending', what: 'CNIC ' + cnic + ' → ' + to, label: name, requested_on: today() }]); saveD(dd); }
+    toast('Sent to the DEO office'); render();
+  }
+};
+/* v4N.5: the outgoing school starts a transfer to another school or office of this district */
+V.trstart = arg => {
+  const list = ((S.boot && S.boot.directory) || []).concat((S.boot && S.boot.offices) || []).filter(i => i.emis !== S.emis);
+  return `<div class="card" id="tsf"><h2>Transfer: ${esc(arg.name)}</h2>
+  <p class="muted">For a transfer order to another school or office <b>under DEO (Male) Muzaffarabad</b>. The receiving institution then accepts the joining and the post; the AEO / DDEO / DEO office approve; then the record moves. For a transfer outside this office (another district, DEO (Female), DDS office, Directorate…) use “Report … leaving” on the record instead.</p>
+  <label>Receiving school or office *</label><input id="tsq" class="search" placeholder="Type name or EMIS" autocomplete="off"><select name="to_emis" id="tss"></select>
+  <div class="row"><div><label>Transfer order No. *</label><input name="order_no"></div><div><label>Order date</label><input type="date" name="order_date"></div></div>
+  <label>Relieved on *</label><input type="date" name="relieved_on" value="${today()}">
+  <label>Remarks</label><input name="remark">
+  <div class="decide"><button class="btn" id="tsgo">Send the transfer</button></div></div>`;
+};
+BIND.trstart = arg => {
+  const list = ((S.boot && S.boot.directory) || []).concat((S.boot && S.boot.offices) || []).filter(i => i.emis !== S.emis);
+  const fill = () => { const q = ($('#tsq').value || '').toLowerCase(); $('#tss').innerHTML = '<option value="">— choose —</option>' + list.filter(i => !q || (i.name + ' ' + i.emis).toLowerCase().includes(q)).slice(0, 80)
+    .map(i => `<option value="${esc(i.emis)}">${esc(nameCase(i.name))} (${esc(i.emis)})${i.level === 'Office' ? ' · office' : ''}</option>`).join(''); };
+  $('#tsq').oninput = fill; fill();
+  $('#tsgo').onclick = () => { const f = formData($('#tsf')); f.to_emis = $('#tss').value; f.cnic = arg.cnic;
+    if (!f.to_emis) return toast('Choose the receiving school or office'); if (!f.order_no.trim()) return toast('Give the transfer order No.'); if (!f.relieved_on) return toast('Give the relieving date');
+    const to = list.find(i => i.emis === f.to_emis) || {};
+    queue('relieveTransfer', f, 'Transfer sent: ' + arg.name + ' → ' + (to.name || f.to_emis));
+    const d = D(); if (d) { d.transfersOut = (d.transfersOut || []).concat([{ cnic: arg.cnic, name: arg.name, to_name: to.name || f.to_emis, status: 'Awaiting receiving institution' }]); saveD(d); }
+    toast('Sent. The receiving institution accepts the joining next.'); S.stack.pop(); back(); };
+};
+window.tacc = (id, decision) => {   // v4N.5: the receiving institution accepts the joining (or refuses)
+  const d = D(), t = ((d && d.transfersIn) || []).find(x => x.id === id); if (!t) return;
+  if (decision === 'reject') { const why = prompt('Reason (e.g. the employee has not joined):'); if (!why) return;
+    queue('acceptTransfer', { id, decision: 'reject', remark: why, emis: S.emis }, 'Transfer refused: ' + t.name); t.status = 'Refused by receiving institution'; saveD(d); render(); return; }
+  const box = $('#ta_' + id), post = box.querySelector('[name=post]').value, j = box.querySelector('[name=joined]').value, pl = box.querySelector('[name=pl]').value;
+  if (!post) return toast('Choose the post'); if (!j) return toast('Give the joining date');
+  queue('acceptTransfer', { id, post_id: post, joined_on: j, placement: pl, emis: S.emis }, 'Joining accepted: ' + t.name);
+  t.status = 'Awaiting officer approval'; t.joined_on = j; saveD(d); toast('Joining accepted. The record comes here when the officers approve.'); render();
+};
 const EMPFIX = {
-  done(cnic, msg) { const d = D(); if (d) { d.employees = d.employees.filter(x => x.cnic !== cnic); saveD(d); } toast(msg); if (S.view === 'emp' && S.arg && S.arg.review) { go('approvals'); return; } S.stack.pop(); back(); },
+  done(cnic, msg) { const d = D(); if (d) { d.employees = d.employees.filter(x => x.cnic !== cnic); saveD(d); } toast(msg); if (S.view === 'emp' && S.arg && S.arg.review) { if (S.arg.review._school) { S.emis = S.arg.review._school; jump('home'); return; } go('approvals'); return; } S.stack.pop(); back(); },
   withdraw(cnic, name) {
     if (!confirm(name + ' will be removed from this institution as entered by mistake. The right institution can then enter the record. Continue?')) return;
     queue('correctStation', { cnic, mode: 'withdraw' }, 'Withdrawn (entered by mistake): ' + name); this.done(cnic, 'Removed from this institution');
@@ -1017,11 +1107,12 @@ function secShow(x) { x = String(x == null ? '' : x).trim(); return SEC_NONE.tes
 function secPart(x, e) { const v = secShow(x); return v ? '-' + (e ? esc(v) : v) : ''; }
 const DEO_ROLE = () => ['DEO_OFFICE', 'ADMIN'].includes(role());
 V.depart = arg => {
-  const deo = DEO_ROLE(), reasons = (deo ? ['Voluntary retirement', 'Retired on superannuation'] : []).concat(['Died', 'Resigned', 'Transferred outside District Muzaffarabad', 'Transferred to another department', 'Removed / terminated / term expired']);
+  const deo = DEO_ROLE(), reasons = (deo ? ['Voluntary retirement', 'Retired on superannuation'] : []).concat(['Died', 'Resigned', OUT_OFFICE, 'Transferred outside District Muzaffarabad', 'Transferred to another department', 'Removed / terminated / term expired']);
   return `<div class="card" id="df"><h2>${esc(arg.name)}: ${deo ? 'leaving service' : 'report leaving service'}</h2>
   ${deo ? '' : '<div class="msg w">This goes to the District Education Office. The employee stays on the post until the DEO office approves. Retirement is recorded only by the DEO office; retirement on reaching 60 is applied by the app itself from the date of birth.</div>'}
   <label>Reason *</label><select name="reason">${opts(reasons)}</select>
   <label>Effective date *</label><input type="date" name="date" value="${today()}">
+  <div id="dto" hidden><label>Transferred to *</label><select name="to_office">${opts(OUT_OFFICES, '', true)}</select><label>Name of the receiving school or office</label><input name="to_office_name" placeholder="e.g. GGHS Chattar"></div>
   <label>Order No. and date <small class="muted">(required, except for death)</small></label><input name="order_no"><label>Remarks</label><input name="remark">
   <p class="muted" id="dsin">For a transfer within the district, nothing is needed here: the receiving head brings the record across.</p>
   <button class="btn warn full" id="ds">${deo ? 'Confirm' : 'Send to the DEO office'}</button></div>`;
@@ -1029,10 +1120,13 @@ V.depart = arg => {
 BIND.depart = arg => {
   const rs = $('#df [name=reason]'), hint = () => { const out = /outside District/.test(rs.value); $('#dsin').className = out ? 'msg w' : 'muted';
     $('#dsin').innerHTML = out ? '<b>Only for a posting outside District Muzaffarabad.</b> A transfer to another school or office of this district is not leaving service: the receiving head enters it under Transfers, and the record moves when it is approved.' : 'For a transfer within the district, nothing is needed here: the receiving head brings the record across.'; };
-  rs.onchange = hint; hint();
+  const hint2 = () => { $('#dto').hidden = rs.value !== OUT_OFFICE; };
+  rs.onchange = () => { hint(); hint2(); }; hint(); hint2();
   $('#ds').onclick = () => {
     const f = formData($('#df')); f.cnic = arg.cnic;
     if (!f.date) return toast('Give the effective date');
+    if (f.reason === OUT_OFFICE && !f.to_office) return toast('Choose where the employee is transferred to');
+    if (f.reason === OUT_OFFICE && /Other|Another district/.test(f.to_office) && !f.to_office_name.trim()) return toast('Write the name of the receiving office');
     if (!f.order_no.trim() && !/Died|superannuation/.test(f.reason)) return toast('Give the order No. and date');
     queue('recordDeparture', f, (DEO_ROLE() ? 'Departure: ' : 'Departure reported: ') + arg.name);
     const d = D();
@@ -1367,7 +1461,7 @@ BIND.results = () => {
 V.approvals = () => `<div class="card"><h2>Waiting for approval</h2>
   <input type="search" id="aq" class="search" placeholder="Search institution, EMIS, type, month or person" autocomplete="off">
   <div class="seg" id="ak"></div><p class="muted" id="an"></p><div class="list" id="al"><p class="muted">${navigator.onLine ? 'Loading…' : 'Approvals need internet.'}</p></div></div>`;
-const KIND = { Enrolment: 'Enrolment', FeeCollection: 'Fees', FeeDeposits: 'Deposit', Results: 'Results', Employees: 'Staff record', Transfers: 'Transfer', Facilities: 'Building', CommunityTeachers: 'Not on post', Attachments: 'Surplus attachment' };
+const KIND = { Corrections: 'Correction', Enrolment: 'Enrolment', FeeCollection: 'Fees', FeeDeposits: 'Deposit', Results: 'Results', Employees: 'Staff record', Transfers: 'Transfer', Facilities: 'Building', CommunityTeachers: 'Not on post', Attachments: 'Surplus attachment' };
 BIND.approvals = async () => {
   if (!navigator.onLine) return;
   const j = await api('listPending', {});
@@ -1420,6 +1514,11 @@ V.settings = () => {
   <h3>App focal person</h3><p class="muted">The member of staff nominated by the head to keep the app up to date.</p>
   <div class="row"><div><label>Name</label><input name="focal_name" value="${esc(i.focal_name)}"></div><div><label>Designation</label><input name="focal_designation" value="${esc(i.focal_designation)}"></div></div>
   <label>Mobile (WhatsApp)</label><input name="focal_mobile" value="${esc(i.focal_mobile)}" inputmode="tel"><button class="btn" id="hs">Save</button></div>` : ''}
+  ${DEO_ROLE() ? `<div class="card" id="distcard"><h2>District copy for working offline</h2>
+  <p class="muted">Every institution's staff, posts, service history, enrolment, fees, results, attendance summaries, building profiles and SMCs, kept on this device. After the first download only the changes come, when the app opens and every 30 minutes. Student names stay in the school registers and are not part of it.</p>
+  <p id="distst">${distStatus()}</p>
+  <button class="btn" onclick="DIST.sync(true)">${DIST.has() ? 'Update now' : 'Download district copy'}</button>
+  <p class="muted">${DIST.has() ? 'Signing out removes it from this device.' : 'The first download is a few megabytes: Wi-Fi is best. It goes on in parts; keep the app open.'}</p></div>` : ''}
   ${DEO_ROLE() ? `<div class="card"><h2>Logins and what each can see</h2><p class="muted">Every login with its role and reach, and the latest lookups of other institutions' records (leaving certificates, transfers).</p><button class="btn alt" onclick="go('logins')">Open</button></div>` : ''}
   <div class="card"><h2>Change PIN</h2><label>Current PIN</label><input id="p0" type="password" inputmode="numeric">
   <label>New 6-digit PIN</label><input id="p1" type="password" inputmode="numeric" maxlength="6"><button class="btn" id="pc">Change PIN</button>
@@ -1568,6 +1667,7 @@ const SCOPE = (() => {
   });
   const key = () => 'scope_' + (S.user ? S.user.code : '');
   async function get() {
+    await DIST.load(); const dc = DIST.scope(); if (dc) return dc;   // v4N.4: the district copy, when downloaded
     if (mem) return mem;
     const d = await open(); if (!d) return null;
     return new Promise(res => { try { const t = d.transaction('kv').objectStore('kv').get(key()); t.onsuccess = () => { mem = t.result || null; res(mem); }; t.onerror = () => res(null); } catch (e) { res(null); } });
@@ -1578,12 +1678,14 @@ const SCOPE = (() => {
   }
   async function refresh(force) {
     if (!S.token || role() === 'SCHOOL' || !navigator.onLine) return;
+    await DIST.load(); if (DIST.has()) return DIST.sync(false);   // v4N.4: changes only, instead of the whole copy every six hours
     const cur = await get();
     if (!force && cur && Date.now() - (cur.at || 0) < 6 * 3600e3) return;
     try { const j = await api('downloadScope', {}); if (j.ok) { j.at = Date.now(); await set(j); toast('Offline copy updated'); } } catch (e) { }
   }
   /** build a getInstitution-like record from the offline copy */
   async function institution(emis) {
+    await DIST.load(); if (DIST.has()) return DIST.institution(emis);   // v4N.4
     const sc = await get(); if (!sc) return null;
     const i = sc.institutions.find(x => x.emis === emis); if (!i) return null;
     return { inst: i, posts: sc.posts.filter(p => p.ddo === i.ddo), employees: sc.employees.filter(e => e.emis === emis),
@@ -1591,15 +1693,149 @@ const SCOPE = (() => {
   }
   return { get, set, refresh, institution, clear: () => { mem = null; } };
 })();
+
+/* ============ v4N.4: district copy for the DEO office (every row of the main tables, kept up to date by changes only) ============ */
+const DIST = (() => {
+  let db = null, mem = {}, meta = null, busy = false, cache = {};
+  const ok = () => !!S.token && DEO_ROLE();
+  const open = () => new Promise(res => {
+    if (db) return res(db);
+    try { const r = indexedDB.open('sds-dist', 1); r.onupgradeneeded = () => r.result.createObjectStore('t'); r.onsuccess = () => { db = r.result; res(db); }; r.onerror = () => res(null); } catch (e) { res(null); }
+  });
+  const put = async (k, v) => { const d = await open(); if (!d) return; await new Promise(res => { try { const t = d.transaction('t', 'readwrite'); t.objectStore('t').put(v, k); t.oncomplete = res; t.onerror = res; } catch (e) { res(); } }); };
+  const dev = () => { let v = LS.get('dist_dev', ''); if (!v) { v = Array.from(crypto.getRandomValues(new Uint8Array(12))).map(b => b.toString(16).padStart(2, '0')).join(''); LS.set('dist_dev', v); } return v; };
+  /** read the copy from the phone into memory (once) */
+  async function load() {
+    if (meta || !ok()) return;
+    const d = await open(); if (!d) return;
+    await new Promise(res => { try { const st = d.transaction('t').objectStore('t'), rq = st.openCursor();
+      rq.onsuccess = () => { const c = rq.result; if (!c) return res(); if (c.key === '_meta') meta = c.value; else mem[c.key] = c.value; c.continue(); }; rq.onerror = () => res(); } catch (e) { res(); } });
+    if (meta && meta.user !== S.user.code) { mem = {}; meta = null; }
+  }
+  const has = () => !!(meta && meta.at && (meta.all || []).every(T => mem[T]));
+  function apply(T, x) {
+    let t = mem[T]; if (x.full || !t) t = { head: x.head, rows: {} };
+    x.del.forEach(h => { delete t.rows[h]; }); x.add.forEach(a => { t.rows[a[0]] = a.slice(1); });
+    t.head = x.head; t.gen = x.gen;
+    if (Object.keys(t.rows).length !== x.rows) t.gen = '';   // does not add up: the next update sends this table whole
+    mem[T] = t; delete cache[T];
+  }
+  /** download: the first time table by table (with progress), afterwards only the changes of all tables in one request */
+  async function sync(first) {
+    await load();
+    if (!ok() || busy || !navigator.onLine) return;
+    if (!has() && !first) return;
+    busy = true; S.distMsg = ''; const all = (meta && meta.all) || null;
+    try {
+      const missing = all ? all.filter(T => !mem[T] || !mem[T].gen) : null;
+      if (!all || missing.length) {
+        let list = missing || ['Institutions'];
+        for (let k = 0; k < list.length; k++) {
+          S.distMsg = 'Downloading the district copy… ' + (k + 1) + ' of ' + list.length; showDist();
+          const j = await api('offlineSync', { device: dev(), tables: [list[k]], base: {} }, 120000);
+          if (!j.ok) throw new Error(j.error || 'not sent');
+          Object.keys(j.tables).forEach(T => { apply(T, j.tables[T]); });
+          for (const T of Object.keys(j.tables)) await put(T, mem[T]);
+          if (!all && k === 0) { list = j.all.filter(T => !mem[T] || !mem[T].gen); k = -1; meta = { all: j.all, user: S.user.code }; }
+        }
+      } else {
+        S.distMsg = 'Checking for changes…'; showDist();
+        const base = {}; all.forEach(T => { base[T] = mem[T].gen; });
+        const j = await api('offlineSync', { device: dev(), base }, 120000);
+        if (!j.ok) throw new Error(j.error || 'not sent');
+        let n = 0; for (const T of Object.keys(j.tables)) { const x = j.tables[T]; n += x.add.length + x.del.length; if (x.full || x.add.length || x.del.length || x.gen !== mem[T].gen) { apply(T, x); await put(T, mem[T]); } }
+        meta.lastChanges = n; meta.all = j.all || all;
+      }
+      meta.at = Date.now(); meta.user = S.user.code; await put('_meta', meta); S.distMsg = '';
+      if (first) toast('District copy downloaded');
+    } catch (e) { S.distMsg = 'Not updated: ' + (e.message || 'no connection') + '. It will try again.'; }
+    finally { busy = false; showDist(); }
+  }
+  function objs(T) {
+    const t = mem[T]; if (!t) return [];
+    if (cache[T] && cache[T].gen === t.gen) return cache[T].v;
+    const h = t.head, v = Object.values(t.rows).map(r => { const o = {}; h.forEach((k, i) => { o[k] = r[i] == null ? '' : r[i]; }); return o; });
+    cache[T] = { gen: t.gen, v }; return v;
+  }
+  const stamp = () => meta && meta.at ? new Date(meta.at) : null;
+  const gen = () => { const d = stamp(); if (!d) return ''; const p2 = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+  /** the same shape as the officers' offline copy (institution lists, staff search) */
+  function scope() {
+    if (!has()) return null;
+    const off = { emis: S.user.scope, name: (((S.boot && S.boot.institutions) || []).find(x => x.emis === S.user.scope) || {}).name || 'District Education Office', level: 'Office', ddo: S.user.scope, halqa: '', aeo_circle: '' };
+    const insts = [off].concat(objs('Institutions'));
+    const lastEnr = {}, enr = {}; objs('Enrolment').forEach(r => { if (!lastEnr[r.emis] || r.month > lastEnr[r.emis]) lastEnr[r.emis] = r.month; });
+    objs('Enrolment').forEach(r => { if (r.month === lastEnr[r.emis]) enr[r.emis] = (enr[r.emis] || 0) + Number(r.boys || 0) + Number(r.girls || 0); });
+    const lastFee = {}; objs('FeeCollection').forEach(r => { if (!lastFee[r.emis] || r.month > lastFee[r.emis]) lastFee[r.emis] = r.month; });
+    const figures = {}; insts.forEach(i => { figures[i.emis] = { enrolMonth: lastEnr[i.emis] || '', enrol: enr[i.emis] || 0, feeMonth: lastFee[i.emis] || '' }; });
+    return { generated: gen(), at: meta.at, district: true, institutions: insts, employees: objs('Employees').filter(e => e.record_state !== 'Left'), posts: objs('Posts'), figures, facilities: objs('Facilities') };
+  }
+  const TEACH = /teacher|specialist|instructor|headmaster|principal|qari|mualim|moalim|lecturer/i, LEGACY = ['Posted against another post', 'Appointed against another post'];
+  /** one institution's record built on the phone, as the server's getInstitution builds it (without the "details missing" lists) */
+  function institution(E) {
+    if (!has()) return null;
+    const i = objs('Institutions').find(x => x.emis === E) || (E === S.user.scope ? { emis: E, name: E, level: 'Office', ddo: E } : null); if (!i) return null;
+    const ddo = i.ddo || E, live = r => r.record_state !== 'Left', all = objs('Employees');
+    const emps = all.filter(e => e.emis === E && live(e)), attached = all.filter(e => e.attached_to === E && live(e));
+    const posts = objs('Posts').filter(r => r.ddo === ddo), ps = {}; posts.forEach(r => { ps[r.post_id] = r; });
+    const ddoEmps = all.filter(e => live(e) && ps[e.post_id]);
+    const filled = {}; ddoEmps.forEach(e => { if (e.placement !== 'Current charge basis') filled[e.post_id] = (filled[e.post_id] || 0) + 1; });
+    const st = { teaching: {}, nonTeaching: {}, basis: { officiating: 0, currentCharge: 0, sameScale: 0, unstated: 0 }, additionalCharge: 0, total: 0, surplus: 0 };
+    ddoEmps.forEach(e => { const g = TEACH.test(e.own_designation || e.designation) ? st.teaching : st.nonTeaching, s2 = e.service_status || 'Regular'; g[s2] = (g[s2] || 0) + 1; st.total++;
+      if (e.charge_type) st.additionalCharge++; if (e.surplus) st.surplus++;
+      if (outOfTitle(e)) { const b = LEGACY.indexOf(e.placement) >= 0 || !e.placement ? 'Basis not stated' : e.placement;
+        if (b === 'Officiating basis') st.basis.officiating++; else if (b === 'Current charge basis') st.basis.currentCharge++; else if (b === 'Basis not stated') st.basis.unstated++; else st.basis.sameScale++; } });
+    const now = new Date(), months = []; for (let k = 0; k < 4; k++) { const d = new Date(now.getFullYear(), now.getMonth() - k, 1); months.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
+    const sess = (now.getMonth() + 1 >= 3 ? now.getFullYear() : now.getFullYear() - 1) + '-03';
+    const mine = T => objs(T).filter(r => r.emis === E);
+    const res = []; mine('Results').forEach(r => { if (!res.some(x => x.exam === r.exam && x.class === r.class && x.group === r.group)) res.push({ exam: r.exam, class: r.class, group: r.group, status: r.status }); });
+    const returned = [];
+    [['Enrolment', 'Enrolment'], ['FeeCollection', 'Fees'], ['FeeDeposits', 'Deposit'], ['Results', 'Results'], ['Facilities', 'Building profile'], ['CommunityTeachers', 'Staff not on posts']].forEach(([T, w]) =>
+      mine(T).filter(r => r.status === 'Returned').forEach(r => returned.push({ what: w + ' ' + (r.month || r.exam || r.name || ''), remark: r.remark || '', by: r.reviewed_by || '', on: r.reviewed_on || '' })));
+    emps.filter(e => /^Returned/.test(e.verified || '')).forEach(e => returned.push({ what: 'Employee record: ' + e.name, remark: String(e.verified).replace(/^Returned:\s*/, ''), by: e.verified_by, on: e.verified_on }));
+    return {
+      inst: i, posts, employees: emps.concat(attached.map(r => Object.assign({}, r, { attached_here: 1 }))),
+      community: mine('CommunityTeachers').filter(r => r.state !== 'Left'),
+      smc: { members: mine('SMCMembers'), meetings: mine('SMCMeetings').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 30) },
+      attachments: objs('Attachments').filter(r => (r.to_emis === E || r.from_emis === E) && r.status === 'Pending DEO'),
+      ddoFilled: filled, ddoStaff: st,
+      enrolment: mine('Enrolment').filter(r => months.indexOf(r.month) >= 0 || r.month >= sess),
+      challans: mine('Challans').slice(-60), fees: mine('FeeCollection').filter(r => months.indexOf(r.month) >= 0),
+      deposits: mine('FeeDeposits').slice(-30), feeOpening: mine('FeeOpening').filter(r => r.session === sess)[0] || null,
+      feesSession: mine('FeeCollection').filter(r => r.fee_head === 'annual_fund' && r.month >= sess), results: res,
+      transfersOut: objs('Transfers').filter(r => r.from_emis === E).slice(-30), transfersIn: objs('Transfers').filter(r => r.to_emis === E).slice(-30),
+      departures: mine('Departures').slice(-30), facilities: mine('Facilities')[0] || null, returned,
+      offline: true, district: true, generated: gen()
+    };
+  }
+  function info() {
+    if (!has()) return null;
+    const n = T => mem[T] ? Object.keys(mem[T].rows).length : 0;
+    return { at: meta.at, when: gen(), institutions: n('Institutions'), staff: objs('Employees').filter(e => e.record_state !== 'Left').length, rows: (meta.all || []).reduce((a, T) => a + n(T), 0), lastChanges: meta.lastChanges };
+  }
+  async function wipe() { mem = {}; meta = null; cache = {}; try { if (db) { db.close(); db = null; } indexedDB.deleteDatabase('sds-dist'); } catch (e) { } }
+  return { load, sync, has, scope, institution, info, wipe, at: () => (meta && meta.at) || 0, busy: () => busy };
+})();
+/** the district-copy line in Settings, kept current while a download runs */
+function showDist() { const el = $('#distst'); if (el) el.innerHTML = distStatus(); }
+function distStatus() {
+  const f = DIST.info();
+  return (f ? `Last updated <b>${esc(dmy(f.when.slice(0, 10)))} ${esc(f.when.slice(11))}</b>: ${f.institutions} institutions, ${f.staff} staff in service, ${f.rows.toLocaleString()} rows in all.${f.lastChanges != null ? ' Changes at the last update: ' + f.lastChanges + '.' : ''}` : 'Not downloaded on this device yet.')
+    + (S.distMsg ? `<br><b>${esc(S.distMsg)}</b>` : '');
+}
 // officers: keep the offline copy fresh; when offline and an institution is not cached, use it
 (function () {
   const origRefresh = refreshInst;
   window.refreshInst = async function (silent, again) {
-    if (S.emis && !navigator.onLine && !D() && role() !== 'SCHOOL') { const d = await SCOPE.institution(S.emis); if (d) { saveD(d); render(); } return; }
+    if (S.emis && !navigator.onLine && role() !== 'SCHOOL') {   // v4N.4: offline, the district copy is used when it is newer than the institution's own copy
+      await DIST.load(); const newer = DIST.has() && (!D() || D().district || DIST.at() > LS.get('inst_at_' + S.emis, 0));
+      if (!D() || newer) { const d = await SCOPE.institution(S.emis); if (d) { saveD(d); render(); } }
+      return; }
     return origRefresh(silent, again);
   };
 })();
 if (S.token) setTimeout(() => SCOPE.refresh(false), 4000);
+setInterval(() => { if (S.token && DEO_ROLE() && !document.hidden) DIST.sync(false); }, 30 * 60e3);   // v4N.4: district copy, changes only
 
 /* ---------- institutions (officers) ---------- */
 V.institutions = () => `<div class="card"><h2>Institutions</h2>
@@ -1670,6 +1906,7 @@ async function ensureInst(emis) {
   if (emis === S.emis && D()) return true;
   S.emis = emis; LS.set('emis', emis);
   if (D()) { refreshInst(true); return true; }
+  await DIST.load(); if (DIST.has()) { const d = DIST.institution(emis); if (d) { saveD(d); if (navigator.onLine) refreshInst(true); return true; } }   // v4N.4
   toast('Opening…');
   if (navigator.onLine) { try { const j = await api('getInstitution', { emis }); if (j.ok) { saveD(j); return true; } } catch (e) { } }
   const d = await SCOPE.institution(emis); if (d) { saveD(d); return true; }
@@ -1865,6 +2102,14 @@ BIND.review = async x => {
       ${a.salary_source ? `<b>Salary</b><span>${esc(a.salary_source)}</span>` : ''}<b>Order</b><span>${esc(a.order_no || '–')}${a.order_date ? ' dt ' + esc(dmy(a.order_date)) : ''}</span><b>Joins on</b><span>${esc(dmy(a.joined_on))}</span>${a.remark ? `<b>Remarks</b><span>${esc(a.remark)}</span>` : ''}</div>
       ${e ? `<h3>Service record</h3><div class="kv2"><b>Own title</b><span>${esc(e.employee.own_designation || e.employee.designation)} (substantive BPS-${esc(e.employee.own_bps || e.employee.post_bps)})</span><b>Post occupied</b><span>${esc(e.employee.designation)}</span><b>Postings</b><span>${e.postings.map(p => esc(p.station_name) + ' ' + esc(dmy(p.from_date)) + '–' + esc(dmy(p.to_date) || 'now')).join('<br>') || '–'}</span></div>` : ''}`;
   }
+  if (x.sheet === 'Corrections') {   // v4N.5: a school asks to correct a record
+    const r = it.request, rec = it.record || {};
+    html = `<div class="kv2"><b>Institution</b><span>${esc(nameCase(it.station))}</span><b>Record</b><span>${esc(r.label)}</span>
+      ${r.kind === 'cnic' ? `<b>Present CNIC</b><span>${esc(r.ref)}</span><b>Correct CNIC</b><span><b>${esc(r.new_value)}</b></span><b>Verified</b><span>${esc(rec.verified || '–')}${rec.verified_by ? ' by ' + esc(rec.verified_by) : ''}</span>`
+        : `<b>Admission No.</b><span>${esc(r.ref)}</span><b>Entered</b><span>${esc(dmy(String(rec.created_on || '').slice(0, 10)) || '–')}</span><b>To correct</b><span><b>${esc(r.what)}</b></span>`}
+      <b>Reason given</b><span>${esc(r.reason)}</span><b>Asked by</b><span>${esc(r.requested_by)} on ${esc(dmy(String(r.requested_on).slice(0, 10)))}</span></div>
+      <p class="muted">${r.kind === 'cnic' ? '<b>Approve</b> changes the CNIC at once in the staff record, postings, promotions, transfers, leaving reports and daily attendance. Check it against the CNIC copy.' : '<b>Approve</b> lets the school change the admission number or remove the entry for 7 days. The change itself is made by the school and noted on the record.'} <b>Return</b> refuses, with your reason shown to the school.</p>`;
+  }
   if (x.sheet === 'AgeCheck') {   // v4M: appointed under 18, DEO approval after the documents are seen
     const e = it.employee.employee;
     html = `<div class="kv2"><b>Employee</b><span>${esc(e.name)} ${rel(e.gender)} ${esc(e.father_name)}, CNIC ${esc(e.cnic)}</span><b>Institution</b><span>${esc(nameCase(it.station))}</span>
@@ -1888,6 +2133,7 @@ window.decide = decision => {
   else if (x.sheet === 'AgeCheck') { remark = ($('#agedoc') && $('#agedoc').value.trim()) || ''; if (!remark) { toast('Write which documents were seen'); return; } }
   queue('review', { sheet: x.sheet, key: x.key, decision, remark }, `${decision === 'return' ? 'Returned' : 'Approved'}: ${x.inst}`);
   if (S.pendingItems) { S.pendingItems = S.pendingItems.filter(p => p.key !== x.key); S.boot.pending = S.pendingItems.length; LS.set('boot', S.boot); }
+  if (x._school) { S.emis = x._school; LS.set('emis', S.emis); jump('home'); return; }   // v4N.5: decided from inside the school
   jump('approvals');
 };
 
