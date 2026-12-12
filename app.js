@@ -249,6 +249,7 @@ const saveD = d => { const old = (!d.register || !d.att || !d.tt) ? D() : null; 
 async function refreshInst(silent, again) {
   if (!S.emis || !navigator.onLine) return;
   const first = !D(), emis = S.emis;
+  if (!first) { if (S.instBusy === emis) return; S.instBusy = emis; setTimeout(() => { if (S.instBusy === emis) S.instBusy = ''; }, 30000); }   // v4N.5.2
   if (first) { if (S.instFetch === emis) return; S.instFetch = emis; S.instErr = ''; S.instLoading = true; if (S.view === 'home' && $('#instmsg')) $('#instmsg').outerHTML = instMsg(); }   // one first download at a time
   let why = '';
   try {
@@ -260,7 +261,7 @@ async function refreshInst(silent, again) {
     }
     why = j.error || 'The server did not send the data.';
   } catch (e) { why = e.weak ? 'The server did not answer within a minute (busy, or a weak signal).' : 'No connection to the server (' + (e.message || 'network error') + ').'; }
-  finally { if (first && S.instFetch === emis) S.instFetch = ''; }
+  finally { if (first && S.instFetch === emis) S.instFetch = ''; if (S.instBusy === emis) S.instBusy = ''; }
   if (!first || S.emis !== emis) return;
   if (!again && !S.instRetry) S.instRetry = setTimeout(() => { S.instRetry = 0; if (!D() && S.emis === emis) refreshInst(true, true); }, 15000);   // one more try by itself
   S.instErr = why; S.instLoading = !!S.instRetry; if (S.view === 'home') render();
@@ -409,16 +410,26 @@ document.addEventListener('click', e => {
 BIND.home = () => { if ($('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); if ($('#schpend')) SCHPEND.show(); };
 /* v4N.5: an officer inside a school sees what of that school waits for his decision, and decides from there */
 const SCHPEND = {
-  async show() {
-    const el = $('#schpend'), E = S.emis; if (!el || !navigator.onLine) return;
-    if (!S.pendingItems || Date.now() - (S.pendingAt || 0) > 120e3) { try { const j = await api('listPending', {}); if (j.ok) { S.pendingItems = (j.items || []).map((x, k) => Object.assign(x, { _k: k })); S.pendingAt = Date.now(); S.boot.pending = S.pendingItems.length; LS.set('boot', S.boot); } } catch (e) { return; } }
-    if (S.emis !== E || !$('#schpend')) return;
-    const mine = (S.pendingItems || []).filter(x => x.emis === E).sort((a, b) => String(a.submitted_on).localeCompare(String(b.submitted_on)));
-    const age = x => { const d = String(x.submitted_on || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? Math.floor((Date.parse(today()) - Date.parse(d)) / 864e5) : 0; };
-    $('#schpend').innerHTML = mine.length ? `<div class="card task"><h2>Waiting for your approval: ${mine.length}</h2><div class="list">${mine.map(x => { const a = age(x);
-      return `<div class="it tap" onclick="SCHPEND.open(${x._k})"><div class="grow"><span class="pill">${KIND[x.sheet] || x.sheet}</span><div class="sub">${esc(x.what)}</div></div><span class="age ${a > 3 ? 'late' : ''}">${a < 1 ? 'today' : a + (a === 1 ? ' day' : ' days')}</span><span class="chev">›</span></div>`; }).join('')}</div></div>` : '';
+  async show() {   // v4N.5.2: the server is asked for this school only (quick), waiting up to a minute; the result is kept for 2 minutes
+    const el = $('#schpend'), E = S.emis; if (!el) return;
+    S.schPend = S.schPend || {}; const c = S.schPend[E];
+    if (c && Date.now() - c.at < 120e3) return SCHPEND.paint(E, c.items);
+    if (!navigator.onLine) { el.innerHTML = ''; return; }
+    el.innerHTML = '<div class="card"><p class="muted">Checking what waits for your approval in this institution…</p></div>';
+    try { const j = await api('listPending', { emis: E }, 60000); if (!j.ok) throw new Error(j.error || 'no answer');
+      S.schPend[E] = { at: Date.now(), items: (j.items || []).map((x, k) => Object.assign(x, { _k: k })) }; }
+    catch (e) { if (S.emis === E && $('#schpend')) $('#schpend').innerHTML = `<div class="card"><p class="muted">Could not check the approvals of this institution (${esc(e.message || 'no answer')}). <a href="#" onclick="SCHPEND.show();return false">Try again</a></p></div>`; return; }
+    if (S.emis === E) SCHPEND.paint(E, S.schPend[E].items);
   },
-  open(k) { const x = S.pendingItems.find(i => i._k === k); if (!x) return; x._school = S.emis; go('review', x); }
+  paint(E, items) {
+    const el = $('#schpend'); if (!el) return;
+    const mine = items.filter(x => x.emis === E || x.sheet === 'Transfers').sort((a, b) => String(a.submitted_on).localeCompare(String(b.submitted_on)));
+    const age = x => { const d = String(x.submitted_on || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? Math.floor((Date.parse(today()) - Date.parse(d)) / 864e5) : 0; };
+    el.innerHTML = mine.length ? `<div class="card task"><h2>Waiting for your approval: ${mine.length}</h2><div class="list">${mine.map(x => { const a = age(x);
+      return `<div class="it tap" onclick="SCHPEND.open(${x._k})"><div class="grow"><span class="pill">${KIND[x.sheet] || x.sheet}</span><div class="sub">${esc(x.what)}</div></div><span class="age ${a > 3 ? 'late' : ''}">${a < 1 ? 'today' : a + (a === 1 ? ' day' : ' days')}</span><span class="chev">›</span></div>`; }).join('')}</div></div>`
+      : '<div class="card"><p class="muted">Nothing from this institution is waiting for your approval.</p></div>';
+  },
+  open(k) { const c = (S.schPend || {})[S.emis]; const x = c && c.items.find(i => i._k === k); if (!x) return; x._school = S.emis; go('review', x); }
 };
 
 V.login = () => `
@@ -939,7 +950,7 @@ window.tacc = (id, decision) => {   // v4N.5: the receiving institution accepts 
   t.status = 'Awaiting officer approval'; t.joined_on = j; saveD(d); toast('Joining accepted. The record comes here when the officers approve.'); render();
 };
 const EMPFIX = {
-  done(cnic, msg) { const d = D(); if (d) { d.employees = d.employees.filter(x => x.cnic !== cnic); saveD(d); } toast(msg); if (S.view === 'emp' && S.arg && S.arg.review) { if (S.arg.review._school) { S.emis = S.arg.review._school; jump('home'); return; } go('approvals'); return; } S.stack.pop(); back(); },
+  done(cnic, msg) { const d = D(); if (d) { d.employees = d.employees.filter(x => x.cnic !== cnic); saveD(d); } toast(msg); if (S.view === 'emp' && S.arg && S.arg.review) { if (S.arg.review._school) { if (S.schPend) delete S.schPend[S.arg.review._school]; S.emis = S.arg.review._school; jump('home'); return; } go('approvals'); return; } S.stack.pop(); back(); },
   withdraw(cnic, name) {
     if (!confirm(name + ' will be removed from this institution as entered by mistake. The right institution can then enter the record. Continue?')) return;
     queue('correctStation', { cnic, mode: 'withdraw' }, 'Withdrawn (entered by mistake): ' + name); this.done(cnic, 'Removed from this institution');
@@ -1733,17 +1744,17 @@ const DIST = (() => {
         for (let k = 0; k < list.length; k++) {
           S.distMsg = 'Downloading the district copy… ' + (k + 1) + ' of ' + list.length; showDist();
           const j = await api('offlineSync', { device: dev(), tables: [list[k]], base: {} }, 120000);
-          if (!j.ok) throw new Error(j.error || 'not sent');
+          if (!j.ok) throw new Error(j.error || 'not sent'); if (!j.tables || !j.all) throw new Error('the server did not send the copy (is Code.gs of v4N.4 or later deployed?)');
           Object.keys(j.tables).forEach(T => { apply(T, j.tables[T]); });
           for (const T of Object.keys(j.tables)) await put(T, mem[T]);
           if (!all && k === 0) { list = j.all.filter(T => !mem[T] || !mem[T].gen); k = -1; meta = { all: j.all, user: S.user.code }; }
         }
       } else {
         S.distMsg = 'Checking for changes…'; showDist();
-        const base = {}; all.forEach(T => { base[T] = mem[T].gen; });
+        const base = {}; all.forEach(T => { base[T] = (mem[T] || {}).gen || ''; });
         const j = await api('offlineSync', { device: dev(), base }, 120000);
-        if (!j.ok) throw new Error(j.error || 'not sent');
-        let n = 0; for (const T of Object.keys(j.tables)) { const x = j.tables[T]; n += x.add.length + x.del.length; if (x.full || x.add.length || x.del.length || x.gen !== mem[T].gen) { apply(T, x); await put(T, mem[T]); } }
+        if (!j.ok) throw new Error(j.error || 'not sent'); if (!j.tables) throw new Error('the server did not send the changes (is Code.gs of v4N.4 or later deployed?)');
+        let n = 0; for (const T of Object.keys(j.tables)) { const x = j.tables[T]; n += x.add.length + x.del.length; if (x.full || x.add.length || x.del.length || x.gen !== (mem[T] || {}).gen) { apply(T, x); await put(T, mem[T]); } }
         meta.lastChanges = n; meta.all = j.all || all;
       }
       meta.at = Date.now(); meta.user = S.user.code; await put('_meta', meta); S.distMsg = '';
@@ -2133,7 +2144,7 @@ window.decide = decision => {
   else if (x.sheet === 'AgeCheck') { remark = ($('#agedoc') && $('#agedoc').value.trim()) || ''; if (!remark) { toast('Write which documents were seen'); return; } }
   queue('review', { sheet: x.sheet, key: x.key, decision, remark }, `${decision === 'return' ? 'Returned' : 'Approved'}: ${x.inst}`);
   if (S.pendingItems) { S.pendingItems = S.pendingItems.filter(p => p.key !== x.key); S.boot.pending = S.pendingItems.length; LS.set('boot', S.boot); }
-  if (x._school) { S.emis = x._school; LS.set('emis', S.emis); jump('home'); return; }   // v4N.5: decided from inside the school
+  if (x._school) { if (S.schPend) delete S.schPend[x._school]; S.emis = x._school; LS.set('emis', S.emis); jump('home'); return; }   // v4N.5: decided from inside the school
   jump('approvals');
 };
 
