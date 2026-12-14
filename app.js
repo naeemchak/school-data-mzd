@@ -161,8 +161,10 @@ async function readJson(r) {
   try { return JSON.parse(t); }
   catch (e) { NET.add('html'); const x = new Error('The server is at its limit of requests at one time. Entries are safe on this phone and will be sent automatically.'); x.limit = true; x.weak = true; throw x; }
 }
+/** v4N.8: a random code kept on this phone, sent with each request so the Log shows how many phones use a login (nothing else about the phone) */
+const DEVICE = () => { let d = LS.get('device', ''); if (!d) { d = uid().slice(-10); LS.set('device', d); } return d; };
 async function api(action, payload, ms) {
-  let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator }) }, ms || 20000); }
+  let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator, device: DEVICE() }) }, ms || 45000); }   // v4N.8: 45 s (was 20 s): a phone that gave up early made the server do the same work twice
   catch (e) { if (e.weak) toast(e.message); throw e; }
   const j = await readJson(r);
   if (j.auth) { signOut(true); throw new Error(j.error); }
@@ -171,6 +173,7 @@ async function api(action, payload, ms) {
 const outbox = () => LS.get('outbox', []).concat((S.unsaved || []).filter(u => !LS.get('outbox', []).some(o => o.client_id === u.client_id)));
 function queue(action, payload, label) {
   if (role() === 'VIEWER' && action !== 'changePin') { toast('View-only access: nothing can be changed from this login'); return; }
+  if (role() === 'VERIFIER' && !['changePin', 'verifySubstantive'].includes(action)) { toast('A verifier login can only verify staff records against the service book'); return; }
   const item = { client_id: uid(), action, payload, label, ts: new Date().toISOString() };
   const ob = outbox(); ob.push(item);
   if (!LS.set('outbox', ob)) {   // could not be kept on the phone: send it now if online, and say so plainly
@@ -195,7 +198,7 @@ async function sync() {
   try {
     // v4N: attendance goes first (it has a deadline), then everything else in the order it was entered
     const first = o => SYNC_FIRST[o.action] ? 0 : 1, send = ob.map((o, i) => [o, i]).sort((a, b) => first(a[0]) - first(b[0]) || a[1] - b[1]).map(x => x[0]).slice(0, 25);
-    const ph = NET.get(), r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, sent_ms: Date.now(), items: send, phone: (ph.html || ph.net || ph.to) ? ph : undefined }) }, 120000);   // not answered: entries stay and go again (the server ignores repeats)
+    const ph = NET.get(), r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action: 'batch', token: S.token, operator: S.operator, device: DEVICE(), sent_ms: Date.now(), items: send, phone: (ph.html || ph.net || ph.to) ? ph : undefined }) }, 120000);   // not answered: entries stay and go again (the server ignores repeats)
     const j = await readJson(r);
     if (j.auth) { signOut(true); return; }
     if (!j.ok) throw new Error(j.error);
@@ -245,15 +248,15 @@ const instKey = e => 'inst_' + e;
 const D = () => LS.get(instKey(S.emis), null);
 const saveD = d => { const old = (!d.register || !d.att || !d.tt) ? D() : null; if (old && !d.register && old.register) d.register = old.register; if (old && !d.att && old.att) d.att = old.att; if (old && !d.tt && old.tt) d.tt = old.tt;   // the student register lives beside the institution record
   LS.set(instKey(S.emis), d); };
-/* v4N.1: the first download of an institution waits up to 60 s (a refresh, 20 s), tries once more by itself, and shows the real reason if it fails */
+/* v4N.1: the first download of an institution waits up to 60 s (a refresh, 45 s since v4N.8), tries once more by itself, and shows the real reason if it fails */
 async function refreshInst(silent, again) {
   if (!S.emis || !navigator.onLine) return;
   const first = !D(), emis = S.emis;
-  if (!first) { if (S.instBusy === emis) return; S.instBusy = emis; setTimeout(() => { if (S.instBusy === emis) S.instBusy = ''; }, 30000); }   // v4N.5.2
+  if (!first) { if (S.instBusy === emis) return; S.instBusy = emis; setTimeout(() => { if (S.instBusy === emis) S.instBusy = ''; }, 50000); }   // v4N.5.2; v4N.8: held while the request can still be answered (45 s), so a second one is never sent beside it
   if (first) { if (S.instFetch === emis) return; S.instFetch = emis; S.instErr = ''; S.instLoading = true; if (S.view === 'home' && $('#instmsg')) $('#instmsg').outerHTML = instMsg(); }   // one first download at a time
   let why = '';
   try {
-    const j = await api('getInstitution', { emis }, first ? 60000 : 20000);
+    const j = await api('getInstitution', { emis }, first ? 60000 : 45000);
     if (j.ok) {
       // keep local entries that are still in the outbox on top of server data
       if (S.emis === emis) { saveD(j); LS.set('inst_at_' + emis, Date.now()); S.instErr = ''; S.instLoading = false; if (first || !silent || ['staff', 'enrol', 'fees', 'posts', 'home'].includes(S.view)) render(); }
@@ -280,6 +283,7 @@ async function refreshBoot() {
 const inst = () => { const b = (S.boot && S.boot.institutions || []).find(i => i.emis === S.emis), d = (D() || {}).inst;
   return d && d.emis === S.emis ? Object.assign({}, b || {}, d) : b || d || {}; };
 const role = () => S.user && S.user.role;
+const VIEWONLY = () => ['VIEWER', 'VERIFIER'].includes(role());   // v4N.8: a verifier sees staff records like a view-only login and can only verify them
 /** during the roll-out every verification is tentative (against the record entered); substantive verification against the service book follows through hubs (v4J.4) */
 const verLabel = e => e.verified === 'Verified' ? (e.verify_basis === 'Substantive' ? 'Substantively verified' : 'Tentatively verified') : 'Not yet verified';
 
@@ -320,13 +324,14 @@ function render() {
   NAV.close();
   if (!S.token) { document.body.classList.remove('wide', 'nav'); $('#side').hidden = true; $('#menu').hidden = true; $('#title').textContent = 'School Data · DEO Muzaffarabad'; $('#back').hidden = true; app.innerHTML = V.login(); bindLogin(); showSync(); return; }
   document.body.classList.add('nav'); $('#side').hidden = false; $('#menu').hidden = false;
-  document.body.classList.toggle('viewer', role() === 'VIEWER');
+  document.body.classList.toggle('viewer', VIEWONLY()); document.body.classList.toggle('verifier', role() === 'VERIFIER');
   document.body.classList.toggle('wide', ['home', 'reports', 'report', 'institutions', 'search', 'review', 'approvals', 'attmonth', 'timetable', 'ttprint', 'impl', 'cert', 'mkgrid', 'mresult'].includes(S.view));
   $('#back').hidden = !S.stack.length;
   const i = inst();
-  const TOP = { building: '', institutions: 'Institutions', search: 'Staff search', approvals: 'Approvals', review: 'Review', reports: 'Reports', report: 'Reports', settings: 'Settings', about: 'About' };
-  $('#title').textContent = TOP[S.view] && role() !== 'SCHOOL' ? TOP[S.view] : S.emis ? nameCase(i.name || S.emis) : nameCase(S.user.name);
+  const TOP = { verify: 'Verification', verifiers: 'Verifier logins', building: '', institutions: 'Institutions', search: 'Staff search', approvals: 'Approvals', review: 'Review', reports: 'Reports', report: 'Reports', settings: 'Settings', about: 'About' };
+  $('#title').textContent = role() === 'VERIFIER' && S.view !== 'emp' ? 'Verification' : TOP[S.view] && role() !== 'SCHOOL' ? TOP[S.view] : S.emis ? nameCase(i.name || S.emis) : nameCase(S.user.name);
   NAV.render();
+  if (role() === 'VERIFIER' && !['verify', 'emp', 'settings', 'about'].includes(S.view)) S.view = 'verify';   // v4N.8
   if (S.view === 'home' && role() !== 'SCHOOL' && !S.emis) { app.innerHTML = V.picker(); bindPicker(); showSync(); return; }
   if (!S.emis && role() !== 'SCHOOL' && S.view === 'impl') { app.innerHTML = V.impl(); BIND.impl(); showSync(); return; }
   app.innerHTML = (V[S.view] || V.home)(S.arg);
@@ -343,7 +348,7 @@ const BIND = {};
    Officers: every institution screen except lists, approvals, reports and printing.
    Schools: records only (staff record, student record, building profile, SMC member and meeting records); daily work stays open. */
 const LOCK = {
-  OFFICER_FREE: ['slcp', 'home', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms'],
+  OFFICER_FREE: ['slcp', 'home', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms', 'ecards', 'scards', 'ephotos'],
   SCHOOL_RECORDS: ['emp', 'student', 'building', 'smcm', 'smcmeet'],
   VIEW_IDS: ['stq', 'sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
   VIEW_WORDS: /^(\s*(print|pdf|make pdf|download|csv|refresh|open|view|show|back|today|yesterday|close|cancel|result cards?|award list|exam papers|service statement|ag forms?|monthly register|see|more|less|next|previous|details)\b)/i,
@@ -359,7 +364,7 @@ const LOCK = {
     return false;
   },
   applies() {
-    if (!S.token || role() === 'VIEWER' || LOCK.fresh()) return false;
+    if (!S.token || VIEWONLY() || LOCK.fresh()) return false;
     if (role() === 'SCHOOL') return LOCK.SCHOOL_RECORDS.includes(S.view);
     return !!S.emis && !LOCK.OFFICER_FREE.includes(S.view);
   },
@@ -608,7 +613,7 @@ V.staff = () => {
   ${sentOut.length ? `<div class="msg n">Transfer sent, waiting for the receiving institution to accept the joining: ${sentOut.map(t => `<b>${esc(t.name)}</b> → ${esc(t.to_name)}`).join(', ')}.</div>` : ''}
   ${out ? `<div class="card task" id="trout"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
   <div class="card"><h2>Staff (${d.employees.length})</h2>
-  <div class="actrow"><button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button><button class="btn alt" onclick="go('receive')">Receive transferred employee</button></div>
+  <div class="actrow"><button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button><button class="btn alt" onclick="go('receive')">Receive transferred employee</button>${DEO_ROLE() ? `<button class="btn alt" onclick="go('ecards')">Print staff cards</button>` : !VIEWONLY() ? `<button class="btn alt" onclick="go('ephotos')">Photos for staff cards</button>` : ''}</div>
   ${pend.length ? `<div class="msg w">${pend.length} staff entr${pend.length > 1 ? 'ies' : 'y'} waiting to be sent.</div>` : ''}
   ${soon.length ? `<div class="msg">Retiring on reaching 60 in the next 3 months: ${soon.map(e => `<b>${esc(e.name)}</b> (${esc(dmy(d60(e)))})`).join(', ')}. The post becomes vacant on that date by itself; prepare the pension and LPR papers in time.</div>` : ''}
   ${d.employees.some(e => (e.missing || []).length) ? `<div class="msg w">${d.employees.filter(e => (e.missing || []).length).length} staff record${d.employees.filter(e => (e.missing || []).length).length > 1 ? 's have' : ' has'} details missing. Officers can verify a record only when it is complete. <a href="#" onclick="go('missing');return false">See what is missing</a></div>` : ''}
@@ -825,6 +830,7 @@ V.emp = arg => {
   return `<div class="card" id="ef"><h2>${isNew ? 'First-time entry' : esc(e.name)}</h2>
   ${isNew ? '<p class="muted">Made once in an employee’s career. After this, on transfer the record moves with the employee; nothing is typed again.</p>' : ''}
   ${!isNew && (e.missing || []).length ? `<div class="msg w"><b>Still missing (${e.missing.length}):</b><ul class="miss">${e.missing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${arg.review ? 'This record cannot be approved until it is complete. Return it with remarks, or complete it here and save.' : 'The record will be verified by the officer once these are filled. Copies of service orders (posting, promotion, transfer) are kept in the service book, held by the AEO, the DDEO or the institution, or by the employee for gazetted staff.'}</div>` : ''}
+  ${!isNew ? SV.box(e) : ''}
   ${!isNew ? `<button class="btn alt" type="button" id="esst">Service statement (PDF)</button>${typeof AGF !== 'undefined' && AGF.can() && e.cnic ? ` <button class="btn alt" type="button" onclick="go('agforms',{cnic:'${esc(e.cnic)}'})">AG forms (FO-1, FO-2, FO-3)</button>` : ''}` : ''}
   <h3>Identity</h3>
   <label>CNIC *</label><input name="cnic" value="${esc(e.cnic)}" ${isNew ? '' : 'readonly'} inputmode="numeric" placeholder="12345-1234567-1">
@@ -862,17 +868,18 @@ V.emp = arg => {
   ${arg.review ? `<div class="decide"><button class="btn" id="es">Save changes</button><button class="btn" style="background:var(--ok)" onclick="decide('approve')">Approve record</button><button class="btn warn" onclick="decide('return')">Return with remarks</button></div>`
     : `<button class="btn full" id="es">${isNew ? 'Save employee' : 'Save changes'}</button>
   ${isNew ? '' : e.dep_pending ? `<div class="msg w">Leaving service reported (${esc(e.dep_pending)}): waiting for the DEO office. The employee stays on the post until then.</div>`
-    : role() === 'VIEWER' ? '' : `<button class="btn warn" onclick="go('depart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">${DEO_ROLE() ? 'Record retirement / death / leaving service' : 'Report death / resignation / leaving the district'}</button>`}`}
-  ${!isNew && e.cnic && !e.dep_pending && !e.attached_here && role() !== 'VIEWER' && e.emis === S.emis ? (() => { const open = ((D() && D().transfersOut) || []).find(t => t.cnic === e.cnic && /^Awaiting/.test(t.status));
+    : VIEWONLY() ? '' : `<button class="btn warn" onclick="go('depart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">${DEO_ROLE() ? 'Record retirement / death / leaving service' : 'Report death / resignation / leaving the district'}</button>`}`}
+  ${!isNew && e.cnic && !e.dep_pending && !e.attached_here && !VIEWONLY() && e.emis === S.emis ? (() => { const open = ((D() && D().transfersOut) || []).find(t => t.cnic === e.cnic && /^Awaiting/.test(t.status));
     return open ? `<div class="msg n">Transfer to <b>${esc(open.to_name)}</b> in process (${esc(open.status.toLowerCase())}).</div>` : `<button class="btn alt" id="trgo" onclick="go('trstart',{cnic:'${esc(e.cnic)}',name:'${esc(e.name)}'})">Transfer to another school or office of this district</button>`; })() : ''}
-  ${!isNew && e.cnic && role() !== 'VIEWER' && e.emis === S.emis ? (() => { const asked = ((D() && D().corrections) || []).find(c => c.kind === 'cnic' && c.ref === e.cnic && c.status === 'Pending');
+  ${!isNew && e.cnic && !VIEWONLY() && e.emis === S.emis ? FAM.box(e) : ''}
+  ${!isNew && e.cnic && !VIEWONLY() && e.emis === S.emis ? (() => { const asked = ((D() && D().corrections) || []).find(c => c.kind === 'cnic' && c.ref === e.cnic && c.status === 'Pending');
     if (asked) return `<div class="msg n">CNIC correction asked (${esc(asked.what)}): waiting for the DEO office.</div>`;
     const direct = e.verified !== 'Verified' || DEO_ROLE();
     return `<details class="fixbox" id="cnfix"><summary><b>${direct ? 'Correct CNIC' : 'Ask to correct the CNIC'}</b></summary>
     <p class="muted">${direct ? 'The CNIC is changed in the staff record, postings, promotions, transfers, leaving reports and the daily attendance at once. The old number is noted on the record.' : 'This record is verified, so the DEO office allows the correction. Once allowed, the CNIC is changed everywhere at once.'}</p>
     <label>Correct CNIC *</label><input id="cnnew" inputmode="numeric" placeholder="12345-1234567-1"><label>Reason *</label><input id="cnwhy" placeholder="e.g. typing mistake; as on the CNIC card">
     <button type="button" class="btn alt" onclick="CNFIX.send('${esc(e.cnic)}','${esc(e.name)}',${direct})">${direct ? 'Correct CNIC' : 'Send to the DEO office'}</button></details>`; })() : ''}
-  ${!isNew && e.cnic && e.post_id && !e.attached_to && !e.attached_here && role() !== 'VIEWER' && e.emis === S.emis ? `<details class="fixbox" id="atfix"><summary><b>Attached here, not on our post?</b></summary>
+  ${!isNew && e.cnic && e.post_id && !e.attached_to && !e.attached_here && !VIEWONLY() && e.emis === S.emis ? `<details class="fixbox" id="atfix"><summary><b>Attached here, not on our post?</b></summary>
     <p class="muted">If this person holds a post at another institution and draws his salary there, but works here under an attachment order, the record is moved to that post and shown here as attached. This post becomes vacant again. The DEO office approves.</p>
     ${ATTF.fields()}<label>Remarks</label><input name="att_remark"><button type="button" class="btn alt" onclick="ATTF.send('${esc(e.cnic)}','${esc(e.name)}')">Send to the DEO</button></details>` : ''}
   ${!isNew && e.cnic && e.verified !== 'Verified' ? `<div class="fixbox"><h3>Entered at the wrong institution?</h3>
@@ -899,6 +906,48 @@ const ATTF = {
   send(cnic, name) { const a = ATTF.read($('#atfix')); if (!a.parent_emis) return toast('Choose the parent institution');
     if (!confirm(name + ' will be shown as attached here from the parent institution, and this post becomes vacant, once the DEO office approves. Send?')) return;
     queue('correctToAttached', Object.assign({ cnic }, a), 'Attached, not on our post: ' + name); toast('Sent to the DEO office'); back(); }
+};
+/* v4N.7: family members entitled to free treatment, printed on the back of the staff card (voluntary; verified by the officer) */
+const FAM_REL = ['Spouse', 'Son', 'Daughter', 'Father', 'Mother'];
+const FAM = {
+  box(e) {
+    const list = ((D() && D().family) || []).filter(m => m.cnic === e.cnic), st = list.length ? list[0].status : '';
+    const row = (m, k) => `<div class="row famr"><div><select name="rel${k}">${opts(FAM_REL, m.relation || '', true)}</select></div><div><input name="nm${k}" placeholder="Name" value="${esc(m.name || '')}"></div>
+      <div><input name="id${k}" placeholder="CNIC / B-form No." inputmode="numeric" value="${esc(m.id_no || '')}"></div><div><input type="date" name="db${k}" value="${esc(m.dob || '')}"></div></div>`;
+    return `<details class="fixbox" id="famx"><summary><b>Family members for the staff card</b> <span class="muted">(voluntary)${st ? ' · ' + esc(st) : ''}</span></summary>
+      <p class="muted">Only if the employee wishes: spouse, children, father and mother, for free treatment at government hospitals. Printed on the back of the staff card after the officer verifies them; children up to the age of 18 (date of birth needed). Never shown when the card's QR is checked. After a change, the DEO office prints a new card when the employee asks for it.</p>
+      ${st === 'Returned' && list[0].remark ? `<div class="msg w">Returned: ${esc(list[0].remark)}</div>` : ''}
+      <div id="famrows">${(list.length ? list : [{}]).map(row).join('')}</div>
+      ${(() => { const em = String(e.emergency_contact || '').split('|'); return `<label>Emergency contact (printed on the card)</label><div class="row famr famem"><div><input id="emnm" placeholder="Name" value="${esc(em[0] || '')}"></div><div><input id="emrel" placeholder="Relation (e.g. Brother)" value="${esc(em[1] || '')}"></div><div><input id="emmob" placeholder="Mobile 03xx-xxxxxxx" inputmode="tel" value="${esc(em[2] || '')}"></div><div></div></div>`; })()}
+      <button type="button" class="btn alt" onclick="FAM.add()">+ Add a member</button> <button type="button" class="btn" onclick="FAM.save('${esc(e.cnic)}')">Save family details</button></details>${FAM.card(e)}`;
+  },
+  /** the employee's staff card: number, validity, and reporting it lost */
+  card(e) {
+    const cs = ((D() && D().staffCards) || []).filter(c => c.cnic === e.cnic); if (!cs.length) return '';
+    const c = cs.filter(x => x.status === 'Active').pop(), last = cs[cs.length - 1];
+    return `<div class="fixbox"><b>Staff card</b> <span class="muted">${c ? esc(c.card_no) + ', valid until ' + esc(dmy(c.valid_until)) : esc(last.card_no) + ': ' + esc((last.void_reason || last.status || '').toLowerCase())}</span>
+      ${c ? `<button type="button" class="btn alt" onclick="FAM.lost('${esc(e.cnic)}','${esc(c.card_no)}')">Report card lost</button>` : ''}</div>`;
+  },
+  lost(cnic, no) {
+    if (!confirm('Report staff card ' + no + ' as lost? It stops being valid at once; the DEO office issues a replacement.')) return;
+    queue('reportLostCard', { emis: S.emis, cnic }, 'Staff card ' + no + ' reported lost');
+    const d = D(); if (d) { (d.staffCards || []).forEach(c => { if (c.card_no === no) { c.status = 'Void'; c.void_reason = 'Reported lost'; } }); saveD(d); }
+    toast('Reported lost. Ask the DEO office for a replacement card.'); render();
+  },
+  add() { const n = document.querySelectorAll('.famr:not(.famem)').length; if (n >= 15) return; $('#famrows').insertAdjacentHTML('beforeend', `<div class="row famr"><div><select name="rel${n}">${opts(FAM_REL, '', true)}</select></div><div><input name="nm${n}" placeholder="Name"></div><div><input name="id${n}" placeholder="CNIC / B-form No." inputmode="numeric"></div><div><input type="date" name="db${n}"></div></div>`); },
+  save(cnic) {
+    const members = Array.from(document.querySelectorAll('.famr:not(.famem)')).map(r => ({ relation: r.querySelector('select').value, name: r.querySelectorAll('input')[0].value.trim(), id_no: r.querySelectorAll('input')[1].value.trim(), dob: r.querySelectorAll('input')[2].value }))
+      .filter(m => m.name || m.relation);
+    if (members.some(m => !m.relation || !m.name)) return toast('Give the relation and name of each member');
+    if (members.some(m => /^(Son|Daughter)$/.test(m.relation) && !m.dob)) return toast('Give the date of birth of each child: children are covered up to the age of 18');
+    const emergency = { name: ($('#emnm') || {}).value || '', relation: ($('#emrel') || {}).value || '', mobile: (($('#emmob') || {}).value || '').replace(/\D/g, '') };
+    if (emergency.mobile && !/^0\d{10}$/.test(emergency.mobile)) return toast('Emergency contact mobile: 11 digits starting with 0');
+    if (emergency.mobile && !emergency.name.trim()) return toast('Give the name of the emergency contact');
+    queue('saveFamily', { emis: S.emis, cnic, members, emergency }, 'Family details: ' + members.length + ' member(s)');
+    const d = D(); if (d) { const emp = (d.employees || []).find(x => x.cnic === cnic); if (emp) emp.emergency_contact = emergency.mobile ? [emergency.name.trim(), emergency.relation.trim(), emergency.mobile].join('|') : '';
+      const st = role() === 'SCHOOL' ? 'Pending' : 'Verified'; d.family = (d.family || []).filter(m => m.cnic !== cnic).concat(members.map(m => Object.assign({ cnic, status: st }, m))); saveD(d); }
+    toast('Family details saved' + (role() === 'SCHOOL' ? ': the officer verifies them' : '')); render();
+  }
 };
 /* v4N.5: correcting a CNIC (directly before verification or by the DEO office; otherwise asked) */
 const CNFIX = {
@@ -1325,12 +1374,12 @@ BIND.fees = () => {
 /* correcting a deposit (v4J.3): once, within 7 days of recording it (deposits already recorded: until 07-12-2026); DDEO and DEO office at any time */
 const DEPFIX = {
   officer: () => ['DDEO', 'DEO_OFFICE', 'ADMIN'].includes(role()),
-  can(x) { if (role() === 'VIEWER' || x.status === 'Cancelled' || x.advance === 'Yes' || !x.id || x.status === 'Not sent yet') return false;
+  can(x) { if (VIEWONLY() || x.status === 'Cancelled' || x.advance === 'Yes' || !x.id || x.status === 'Not sent yet') return false;
     if (/^Challan /.test(x.remark || '') && (D().challans || []).some(c => c.no === x.challan_no)) return false;
     if (DEPFIX.officer()) return true; if (x.corrected_on) return false;
     const m = S.boot.meta, t = today(); if (t <= (m.depositFixUntil || '')) return true;
     const rec = String(x.submitted_on || '').slice(0, 10); return !!rec && (new Date(t) - new Date(rec)) / 864e5 <= (m.depositFixDays || 7); },
-  canCh(c) { if (role() === 'VIEWER' || c.status !== 'Deposited' || c._pending) return false; if (DEPFIX.officer()) return true; if (c.corrected_on) return false;
+  canCh(c) { if (VIEWONLY() || c.status !== 'Deposited' || c._pending) return false; if (DEPFIX.officer()) return true; if (c.corrected_on) return false;
     const m = S.boot.meta, t = today(); if (t <= (m.depositFixUntil || '')) return true;
     const rec = String(c.deposited_on || '').slice(0, 10); return !!rec && (new Date(t) - new Date(rec)) / 864e5 <= (m.depositFixDays || 7); },
   rule: () => DEPFIX.officer() ? 'Officers can correct at any time; the old values are kept on the record.' : `A deposit can be corrected <b>once</b>, within ${S.boot.meta.depositFixDays || 7} days of recording it${today() <= (S.boot.meta.depositFixUntil || '') ? ' (deposits already recorded: until ' + dmy(S.boot.meta.depositFixUntil) + ')' : ''}. The old values are kept on the record and seen by the officers.`
@@ -1472,7 +1521,7 @@ BIND.results = () => {
 V.approvals = () => `<div class="card"><h2>Waiting for approval</h2>
   <input type="search" id="aq" class="search" placeholder="Search institution, EMIS, type, month or person" autocomplete="off">
   <div class="seg" id="ak"></div><p class="muted" id="an"></p><div class="list" id="al"><p class="muted">${navigator.onLine ? 'Loading…' : 'Approvals need internet.'}</p></div></div>`;
-const KIND = { Corrections: 'Correction', Enrolment: 'Enrolment', FeeCollection: 'Fees', FeeDeposits: 'Deposit', Results: 'Results', Employees: 'Staff record', Transfers: 'Transfer', Facilities: 'Building', CommunityTeachers: 'Not on post', Attachments: 'Surplus attachment' };
+const KIND = { Family: 'Family details', Corrections: 'Correction', Enrolment: 'Enrolment', FeeCollection: 'Fees', FeeDeposits: 'Deposit', Results: 'Results', Employees: 'Staff record', Transfers: 'Transfer', Facilities: 'Building', CommunityTeachers: 'Not on post', Attachments: 'Surplus attachment' };
 BIND.approvals = async () => {
   if (!navigator.onLine) return;
   const j = await api('listPending', {});
@@ -1518,7 +1567,7 @@ V.about = () => `<div class="card about">
 
 /* ---------- settings ---------- */
 V.settings = () => {
-  const i = inst(), isInst = i.level && i.level !== 'Office';
+  const i = inst(), isInst = i.level && i.level !== 'Office' && role() !== 'VERIFIER';
   return `${isInst ? `<div class="card" id="hf"><h2>Head of institution</h2>
   <label>Name of head / in-charge</label><input name="head_name" value="${esc(i.head_name)}">
   <label>Mobile</label><input name="head_mobile" value="${esc(i.head_mobile)}" inputmode="tel">
@@ -1597,6 +1646,11 @@ const NAV = (() => {
   const items = () => {
     const i = inst(), isOffice = i.level === 'Office', primary = i.level === 'Primary' && role() === 'SCHOOL';
     const p = (S.boot && S.boot.pending) || 0;
+    if (role() === 'VERIFIER') return [
+      { id: 'verify', label: 'Records to verify', icon: 'check', on: S.view === 'verify' || S.view === 'emp', go: () => { S.stack = []; jump('verify'); } },
+      { sec: '' },
+      { id: 'settings', label: 'Settings', icon: 'settings', on: S.view === 'settings', go: () => jump('settings') },
+      { id: 'about', label: 'About', icon: 'info', on: S.view === 'about', go: () => jump('about') }];
     if (isOfficer()) return [
       { id: 'dash', label: 'Dashboard', icon: 'home', on: S.view === 'home' && !S.emis, go: () => { S.emis = null; LS.del('emis'); S.stack = []; S.view = 'home'; render(); } },
       { id: 'impl', label: 'Implementation', icon: 'impl', on: (S.view === 'impl' && (!S.emis || S.emis === S.user.scope)) || S.view === 'cert', go: () => { S.emis = null; LS.del('emis'); jump('impl'); } },
@@ -1605,6 +1659,7 @@ const NAV = (() => {
       { id: 'search', label: 'Staff search', icon: 'search', on: S.view === 'search', go: () => jump('search') },
       { id: 'approvals', label: 'Approvals', icon: 'check', count: p, on: S.view === 'approvals' || S.view === 'review', go: () => jump('approvals') },
       { id: 'reports', label: 'Reports', icon: 'report', on: S.view === 'reports' || S.view === 'report', go: () => jump('reports') },
+      ...(String(S.user.code).toUpperCase() === 'DEO' && role() === 'DEO_OFFICE' ? [{ id: 'verifiers', label: 'Verifier logins', icon: 'staff', on: S.view === 'verifiers', go: () => jump('verifiers') }] : []),
       { sec: S.emis && S.emis !== S.user.scope ? (i.name || S.emis) : '' },
       ...(S.emis && S.emis !== S.user.scope ? [
         { id: 'ihome', label: 'Overview', icon: 'home', on: S.view === 'home' && !!S.emis, go: () => jump('home') },
@@ -2112,6 +2167,12 @@ BIND.review = async x => {
       <b>Situation</b><span>${a.kind === 'no_parent' ? 'No parent institution; the record moves to ' + esc(a.to_name) + ' with no post' : 'Keeps parent institution; attendance marked at ' + esc(a.to_name)}</span>
       ${a.salary_source ? `<b>Salary</b><span>${esc(a.salary_source)}</span>` : ''}<b>Order</b><span>${esc(a.order_no || '–')}${a.order_date ? ' dt ' + esc(dmy(a.order_date)) : ''}</span><b>Joins on</b><span>${esc(dmy(a.joined_on))}</span>${a.remark ? `<b>Remarks</b><span>${esc(a.remark)}</span>` : ''}</div>
       ${e ? `<h3>Service record</h3><div class="kv2"><b>Own title</b><span>${esc(e.employee.own_designation || e.employee.designation)} (substantive BPS-${esc(e.employee.own_bps || e.employee.post_bps)})</span><b>Post occupied</b><span>${esc(e.employee.designation)}</span><b>Postings</b><span>${e.postings.map(p => esc(p.station_name) + ' ' + esc(dmy(p.from_date)) + '–' + esc(dmy(p.to_date) || 'now')).join('<br>') || '–'}</span></div>` : ''}`;
+  }
+  if (x.sheet === 'Family') {   // v4N.7
+    const e = it.employee, ms = it.members || [];
+    html = `<div class="kv2"><b>Employee</b><span>${esc(e.name)} ${rel(e)} ${esc(e.father_name || '')}</span><b>Designation</b><span>${esc(e.designation)}</span><b>CNIC</b><span>${esc(e.cnic)}</span><b>Institution</b><span>${esc(nameCase(e.station))}</span></div>
+      <table class="ptab"><tr><th>Relation</th><th>Name</th><th>CNIC / B-form</th><th>Date of birth</th><th>Status</th></tr>${ms.map(m => `<tr><td>${esc(m.relation)}</td><td>${esc(m.name)}</td><td>${esc(m.id_no || '–')}</td><td>${esc(m.dob ? dmy(m.dob) : '–')}</td><td>${esc(m.status)}</td></tr>`).join('')}</table>
+      <p class="muted"><b>Approve</b> verifies these members for the back of the staff card. Check them against the employee's documents (CNICs, B-forms, nikah nama). <b>Return</b> sends them back with your reason.</p>`;
   }
   if (x.sheet === 'Corrections') {   // v4N.5: a school asks to correct a record
     const r = it.request, rec = it.record || {};

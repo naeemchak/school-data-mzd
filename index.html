@@ -407,6 +407,10 @@ body.viewer .decide,body.viewer .fixbox,body.viewer #cfs{display:none!important}
 @media (prefers-reduced-motion:reduce){.lockbar.pulse{animation:none;outline:3px solid var(--focus)}}
 body.locked #app input[data-lk],body.locked #app textarea[data-lk]{background:var(--bg);color:var(--ink)}
 body.locked #app button[data-lk],body.locked #app select[data-lk]{opacity:.45}
+.it.off{opacity:.62}.scck,.ecck{width:22px;height:22px;margin:0;flex:none;accent-color:var(--brand)}.cphl{cursor:pointer;flex:none;margin:0 2px}.cph{width:42px;height:56px;border-radius:6px;object-fit:cover;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted);border:1px dashed var(--line);background:var(--field)}
+.famr{display:grid;grid-template-columns:1fr 2fr 2fr 1.4fr;gap:6px;margin-bottom:6px}@media(max-width:600px){.famr{grid-template-columns:1fr 1fr}}
+body.viewer.verifier #app:before{content:'Verifier access \00B7  staff records are opened to be verified against the service book'}
+.svbox{border:2px solid var(--ok)}
 </style>
 </head>
 <body>
@@ -430,6 +434,9 @@ body.locked #app button[data-lk],body.locked #app select[data-lk]{opacity:.45}
 <script src="challan.js"></script>
 <script src="marks.js"></script>
 <script src="agforms.js"></script>
+<script src="emblems.js"></script>
+<script src="cards.js"></script>
+<script src="verifiers.js"></script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>

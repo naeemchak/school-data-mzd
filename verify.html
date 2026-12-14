@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Card check · District Education Office (Male) Muzaffarabad</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--pine:#174a38;--ink:#1d2b26;--mute:#5d6b66;--ok:#1f7a4d;--bad:#a8322a;--bg:#f4f6f5;--card:#fff;--line:#d9e0dd}
+@media (prefers-color-scheme:dark){:root{--ink:#e6efeb;--mute:#a3b3ad;--bg:#101614;--card:#18211e;--line:#2c3934;--ok:#5cc890;--bad:#f08a80}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--pine);color:#fff;padding:12px 14px;border-bottom:3px solid #e6aa28;display:flex;gap:12px;align-items:center}header div{flex:1}header img{border-radius:50%;background:#fff;flex:none}header b{display:block;font-size:17px}header span{font-size:13px;opacity:.85}
+main{max-width:520px;margin:18px auto;padding:0 14px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.st{font-size:22px;font-weight:700;margin:0 0 6px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+dl{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;margin:14px 0 0}dt{color:var(--mute)}dd{margin:0;font-weight:600}
+p.note{color:var(--mute);font-size:13px;margin-top:16px}
+</style></head>
+<body><header><img id="es" alt="" width="48" height="48"><div><b>Identity card check</b><span>Government of the State of Azad Jammu &amp; Kashmir · Department of Elementary &amp; Secondary Education · District Education Office (Male) Muzaffarabad</span></div><img id="ed" alt="" width="48" height="48"></header>
+<main><div class="card" id="out"><p>Checking the card…</p></div>
+<p class="note">This page confirms that a card was issued by the District Education Office (Male) Muzaffarabad or one of its schools, and whether it is still valid. It shows no photo, date of birth, CNIC or family details. Compare the name with the person holding the card.</p></main>
+<script src="config.js"></script>
+<script src="emblems.js"></script>
+<script>
+try { document.getElementById('es').src = EMBLEMS.state; document.getElementById('ed').src = EMBLEMS.dept; } catch (e) { }
+(async () => {
+  const q = new URLSearchParams(location.search), c = q.get('c') || '', s = q.get('s') || '', out = document.getElementById('out');
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const dmy = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v.slice(8, 10) + '-' + v.slice(5, 7) + '-' + v.slice(0, 4) : (v || '');
+  if (!c) { out.innerHTML = '<p class="st bad">No card number</p><p>Scan the QR code on the card.</p>'; return; }
+  try {
+    const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'verifyCard', payload: { c, s } }) });
+    const j = await r.json();
+    if (!j.ok) { out.innerHTML = '<p class="st bad">Could not check</p><p>' + esc(j.error || 'Try again later.') + '</p>'; return; }
+    const rows = [['Card No.', c], ['Name', j.name], [j.kind === 'Student' ? 'School' : 'Now posted at', j.school || '–'], j.kind === 'Student' ? ['Class', j.class] : ['Designation', j.designation], ['Issued on', dmy(j.issued_on)]].concat(j.valid_until ? [['Valid until', dmy(j.valid_until)]] : []);
+    out.innerHTML = (j.valid ? '<p class="st ok">✓ Valid ' + esc((j.kind || '').toLowerCase()) + ' card</p>' : '<p class="st bad">✗ Not valid</p><p>' + esc(j.reason || '') + '</p>')
+      + (j.name ? '<dl>' + rows.map(x => '<dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd>').join('') + '</dl>' : '');
+  } catch (e) { out.innerHTML = '<p class="st bad">Could not check</p><p>No connection to the server. Try again with internet.</p>'; }
+})();
+</script></body></html>

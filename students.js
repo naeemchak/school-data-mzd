@@ -72,6 +72,7 @@ V.students = () => {
       <div class="it tap" onclick="go('sleft')"><div class="grow"><b>Students who left</b><div class="sub">${((r || {}).left || []).length} in the last 10 years · leaving certificates</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sregs')"><div class="grow"><b>Admission registers kept</b><div class="sub">${REG.regs().length ? REG.regs().map(c => REG.RN[c]).join(', ') + ': separate number series' : 'One register for all classes'}</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sreg')"><div class="grow"><b>Print admission register (PDF)</b><div class="sub">To match with the paper register: by admission number, with missing numbers listed</div></div><span class="chev">›</span></div>
+      <div class="it tap" onclick="go('scards')"><div class="grow"><b>Print student identity cards</b><div class="sub">With photos taken on this device (not saved anywhere) and a QR code to check the card</div></div><span class="chev">›</span></div>
       <div class="it tap" onclick="go('sprint',{blank:1})"><div class="grow"><b>Print blank admission form</b><div class="sub">For parents to fill by hand</div></div><span class="chev">›</span></div>
     </div>
     ${!r || !r.exists ? `<p class="muted">The register is empty. Register every child now on the roll, with the admission numbers from the school's admission register — by uploading a filled sheet (fastest) or one by one.</p>
