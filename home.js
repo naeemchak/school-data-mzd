@@ -178,14 +178,18 @@ const HOME = (() => {
   function repaint() { if (S.view !== 'home') return; const a = $('#app'); if (!a || !a.querySelector('.home')) return; const y = window.scrollY; render(); window.scrollTo(0, y); }
 
   /* ---------- fetching ---------- */
-  let busy = false;
-  async function loadWatch(fresh) {
-    if (!navigator.onLine || !S.emis || busy || role() === 'VERIFIER' || inst().level === 'Office') return;
-    const at = LS.get(wkey() + '_at', 0);
-    if (!fresh && !S.watchStale && Date.now() - at < 60e3) return;
-    busy = true; const stale = fresh || S.watchStale; S.watchStale = false;
-    try { const j = await api('watch', { emis: S.emis, fresh: stale ? 1 : 0 }); if (j.ok && j.today && j.children) { const prev = JSON.stringify(W()); LS.set(wkey(), j); LS.set(wkey() + '_at', Date.now()); if (JSON.stringify(j) !== prev) repaint(); } }
-    catch (e) { /* the copy on the phone stays */ } finally { busy = false; }
+  /* v4O.1: asked for at most every 30 minutes, or after a save from this phone (then at most every 2 minutes); one request at a
+     time; held like the other background downloads while the server is busy (HOLD); the copy on the phone stays on screen. */
+  function loadWatch(fresh) {
+    if (!navigator.onLine || !S.emis || role() === 'VERIFIER' || inst().level === 'Office') return;
+    const at = LS.get(wkey() + '_at', 0), tried = (S.tryAt || {})['w:' + S.emis] || 0, age = Date.now() - Math.max(at, tried);
+    if (!fresh && !(S.watchStale && age > 120e3) && age < 30 * 60e3) return;
+    const k = wkey(); return once('watch:' + S.emis, async () => {
+      (S.tryAt = S.tryAt || {})['w:' + S.emis] = Date.now(); S.watchStale = false;
+      try { const j = await api('watch', { emis: S.emis }, 45000, fresh ? { now: 1 } : null);
+        if (j.ok && j.today && j.children && k === wkey()) { const prev = JSON.stringify(W()); LS.set(k, j); LS.set(k + '_at', Date.now()); if (JSON.stringify(j) !== prev) repaint(); } }
+      catch (e) { /* the copy on the phone stays */ }
+    });
   }
   function bind() {
     DASH.load(dsd => { if (S.view === 'home') { const prev = JSON.stringify(DS()); if (JSON.stringify(dsd) !== prev) repaint(); } }, role() !== 'SCHOOL' ? S.emis : '');

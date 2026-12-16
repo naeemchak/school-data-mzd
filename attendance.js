@@ -28,7 +28,12 @@ const ATTC = {
   async load(m, force) {
     if (!navigator.onLine || !S.emis) return;
     const cur = ATTC.month(m); if (!force && cur.at && Date.now() - cur.at < 5 * 60e3) return;
-    try { const j = await api('getAttendance', { emis: S.emis, month: m }); if (j.ok) {
+    const tk = 'att:' + S.emis + ':' + m; if (!force && cur.at && Date.now() - ((S.tryAt || {})[tk] || 0) < 120e3) return;   // v4N.8b: no answer last time: wait 2 min
+    return once(tk, () => ATTC.fetch(m, cur, tk, force));
+  },
+  async fetch(m, cur, tk, force) {
+    (S.tryAt = S.tryAt || {})[tk] = Date.now();
+    try { const j = await api('getAttendance', { emis: S.emis, month: m }, 45000, force || !cur.at ? { now: 1 } : null); if (j.ok) {
       // keep entries still waiting in the outbox
       const keep = (list, key) => (cur[key] || []).filter(r => r._pending && !list.some(x => x.key === r.key));
       ATTC.setMonth(m, { teachers: j.teachers.concat(keep(j.teachers, 'teachers')), students: j.students.concat(keep(j.students, 'students')), daily: j.daily, at: Date.now() }); } } catch (e) { }

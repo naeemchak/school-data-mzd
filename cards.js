@@ -168,7 +168,7 @@ CARDS.gateCard = (g, studs) => {
 window.list_sel = on => { document.querySelectorAll('.scck,.ecck').forEach(c => { c.checked = on; (S.scSel || (S.scSel = {}))[c.dataset.a] = on; (S.ecSel || (S.ecSel = {}))[c.dataset.a] = on; }); };
 BIND.scards = () => {
   const r = REG.get(); if (!r || !r.students) REG.refresh().then(() => S.view === 'scards' && render());
-  if (navigator.onLine && !(S.cgate || {})[S.emis]) { const emis = S.emis; api('cardGate', { emis }, 60000).then(j => { if (j.ok && Array.isArray(j.items)) { (S.cgate = S.cgate || {})[emis] = j; if (S.view === 'scards' && S.emis === emis) render(); } }).catch(() => { }); }
+  if (navigator.onLine && !(S.cgate || {})[S.emis]) { const emis = S.emis; once('cg:' + emis, () => api('cardGate', { emis }, 60000)).then(j => { if (j.ok && Array.isArray(j.items)) { (S.cgate = S.cgate || {})[emis] = j; if (S.view === 'scards' && S.emis === emis) render(); } }).catch(() => { }); }
   document.querySelectorAll('.scck').forEach(c => { c.onchange = () => { S.scSel[c.dataset.a] = c.checked; }; });
   document.querySelectorAll('.scph').forEach(inp => { inp.onchange = async () => { if (!inp.files[0]) return; CARDS.photos[inp.dataset.a] = await CARDS.photo(inp.files[0]); S.scSel[inp.dataset.a] = true; render(); }; });
   $('#scmany').onchange = async ev => { const studs = ((REG.get() || {}).students || []).map(s => s.adm_no);

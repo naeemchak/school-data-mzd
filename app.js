@@ -163,10 +163,26 @@ async function readJson(r) {
 }
 /** v4N.8: a random code kept on this phone, sent with each request so the Log shows how many phones use a login (nothing else about the phone) */
 const DEVICE = () => { let d = LS.get('device', ''); if (!d) { d = uid().slice(-10); LS.set('device', d); } return d; };
-async function api(action, payload, ms) {
+/* v4N.8b: while the server is busy, the phone stops asking for figures it already has a copy of.
+   After a request gets no answer (time-out, Google's "too many at one time" page, or a failed connection) the downloads below
+   wait about 30 s, then 90 s, then 4 min (at a random moment, so phones do not all come back together); the copy on the phone
+   is shown meanwhile. Sending entries, signing in and a first download are never held. The first answer clears the wait. */
+const BG = { watch: 1, dashboard: 1, bootstrap: 1, getAttendance: 1, getRegister: 1, implementation: 1, cardGate: 1, getInstitution: 1, reportList: 1, getTimetable: 1 };
+const HOLD = {
+  on() { return Date.now() < (S.apiHold || 0); },
+  fail() { S.apiBack = Math.min((S.apiBack || 0) + 1, 3); S.apiHold = Date.now() + [30, 90, 240][S.apiBack - 1] * 1000 * (0.6 + Math.random() * 0.8); },
+  ok() { S.apiBack = 0; S.apiHold = 0; }
+};
+/** v4N.8b: one request of each kind at a time; a second ask while the first is still out waits for the same answer */
+const INFLIGHT = {};
+function once(key, fn) { if (INFLIGHT[key]) return INFLIGHT[key]; const p = Promise.resolve().then(fn).finally(() => { delete INFLIGHT[key]; }); INFLIGHT[key] = p; return p; }
+async function api(action, payload, ms, opt) {
+  const bg = BG[action] && !(opt && opt.now);
+  if (bg && HOLD.on()) { const x = new Error('The server is busy. Showing the copy saved on this phone.'); x.weak = true; x.held = true; throw x; }   // no request sent
   let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator, device: DEVICE() }) }, ms || 45000); }   // v4N.8: 45 s (was 20 s): a phone that gave up early made the server do the same work twice
-  catch (e) { if (e.weak) toast(e.message); throw e; }
-  const j = await readJson(r);
+  catch (e) { if (e.weak || navigator.onLine) HOLD.fail(); if (e.weak && !bg) toast(e.message); throw e; }   // v4N.8b: background downloads fail quietly (the phone copy stays on screen)
+  let j; try { j = await readJson(r); } catch (e) { HOLD.fail(); throw e; }
+  if (!j.ok && /too many simultaneous|server busy|lock timeout/i.test(j.error || '')) HOLD.fail(); else HOLD.ok();
   if (j.auth) { signOut(true); throw new Error(j.error); }
   return j;
 }
@@ -256,7 +272,7 @@ async function refreshInst(silent, again) {
   if (first) { if (S.instFetch === emis) return; S.instFetch = emis; S.instErr = ''; S.instLoading = true; if (S.view === 'home' && $('#instmsg')) $('#instmsg').outerHTML = instMsg(); }   // one first download at a time
   let why = '';
   try {
-    const j = await api('getInstitution', { emis }, first ? 60000 : 45000);
+    const j = await api('getInstitution', { emis }, first ? 60000 : 45000, first ? { now: 1 } : null);   // v4N.8b: a first download is never held
     if (j.ok) {
       // keep local entries that are still in the outbox on top of server data
       if (S.emis === emis) { saveD(j); LS.set('inst_at_' + emis, Date.now()); S.instErr = ''; S.instLoading = false; if (first || !silent || ['staff', 'enrol', 'fees', 'posts', 'home'].includes(S.view)) render(); }
@@ -275,9 +291,14 @@ function instMsg() {
   return `<div class="msg w" id="instmsg">Data for this institution has not been downloaded yet.${S.instErr ? `<br><b>Reason:</b> ${esc(S.instErr)}` : navigator.onLine ? '' : ' Connect to the internet once.'}
     ${S.instLoading ? '<br><span class="muted">Trying again in a few seconds…</span>' : navigator.onLine ? '<br><button class="btn" onclick="refreshInst()">Try again</button>' : ''}</div>`;
 }
-async function refreshBoot() {
+/* v4N.8b: the sign-in list (schools, posts, settings) is asked for when the app opens only if the copy on the phone is more
+   than 30 minutes old; "Refresh now" and signing in always ask. One request at a time. */
+async function refreshBoot(force) {
   if (!navigator.onLine) return;
-  try { const j = await api('bootstrap', {}); if (j.ok) { S.boot = j; LS.set('boot', j); if (S.view === 'home') render(); } } catch (e) { }
+  if (!force && S.boot && Date.now() - LS.get('boot_at', 0) < 30 * 60e3) return;
+  return once('boot', async () => {
+    try { const j = await api('bootstrap', {}, 45000, force ? { now: 1 } : null); if (j.ok) { S.boot = j; LS.set('boot', j); LS.set('boot_at', Date.now()); if (S.view === 'home') render(); } } catch (e) { }
+  });
 }
 // the institution's full record (downloaded with its data) wins over the short sign-in list, so fields such as the focal person always show
 const inst = () => { const b = (S.boot && S.boot.institutions || []).find(i => i.emis === S.emis), d = (D() || {}).inst;
@@ -459,7 +480,7 @@ function bindLogin() {
       { const last = LS.get('last_code', ''); if (last && last !== j.user.code) { const ob = outbox(); await STORE.wipe(); if (ob.length) toast(ob.length + ' unsent entries of the previous login were cleared.'); } }
       S.token = j.token; S.user = j.user; LS.set('token', j.token); LS.set('user', j.user); LS.set('last_code', j.user.code);
       if (j.user.role === 'SCHOOL') { S.emis = j.user.code; LS.set('emis', S.emis); }
-      await refreshBoot(); await refreshInst(); sync(); render(); setTimeout(() => SCOPE.refresh(true), 1500);
+      await refreshBoot(true); await refreshInst(); sync(); render(); setTimeout(() => SCOPE.refresh(true), 1500);
     } catch (e) { $('#lm').innerHTML = `<div class="msg w">${esc(e.message)}</div>`; $('#lb').disabled = false; }
   };
 }
@@ -1552,7 +1573,7 @@ V.settings = () => {
   <p class="muted">Keep the PIN with the head. On handing over charge, the new head should change it.</p></div>
   <div class="card"><h2>This phone</h2><p class="muted">Signed in as ${esc(S.user.code)} (${esc(S.user.role)}). Waiting to send: ${outbox().length}.</p>
   <label>Person entering data on this phone</label><input id="op" value="${esc(S.operator)}"><button class="btn alt" onclick="if($('#op').value.trim().length>2){S.operator=$('#op').value.trim();LS.set('operator',S.operator);toast('Saved')}">Save name</button>
-  <button class="btn alt" onclick="sync();refreshInst();refreshBoot();toast('Refreshing')">Refresh now</button>
+  <button class="btn alt" onclick="HOLD.ok();sync();refreshInst();refreshBoot(true);if(typeof HOME!=='undefined')HOME.loadWatch(true);toast('Refreshing')">Refresh now</button>
   <button class="btn warn" onclick="signOut()">Sign out</button><p class="muted">Signing out removes this login's data from this device.</p>
   <button class="btn alt" onclick="go('about')">About this app</button></div>
   <div class="card"><h2>Offline copies</h2><p class="muted" id="stu">Checking space…</p>

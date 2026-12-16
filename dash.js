@@ -308,12 +308,17 @@ const DASH = (() => {
     // v4N.3: figures less than a minute old are not asked for again; after a send, fresh figures at most every 3 minutes
     const at = LS.get(key(emis) + '_at', 0), age = Date.now() - at;
     if (cached && !fresh && age < 60e3) return;
+    // v4N.8b: a request that got no answer counts as asked: the next try waits 2 minutes (with figures on screen); one request at a time
+    if (cached && !fresh && Date.now() - (S.dashTry && S.dashTry[key(emis)] || 0) < 120e3) return;
     if (!fresh && S.dashStale && age < 180e3) S.dashStale = false;
-    try {
-      const stale = fresh || S.dashStale; S.dashStale = false;
-      const j = await api('dashboard', Object.assign({ fresh: stale ? 1 : 0 }, emis ? { emis } : {}));
-      if (j.ok && j.dash) { LS.set(key(emis), j.dash); LS.set(key(emis) + '_at', Date.now()); if (target && target.el === el && (typeof el === 'function' || document.body.contains(el))) paint(el, j.dash); }
-    } catch (e) { /* keep cached figures */ }
+    return once('dash:' + key(emis), async () => {
+      (S.dashTry = S.dashTry || {})[key(emis)] = Date.now();
+      try {
+        const stale = fresh || S.dashStale; S.dashStale = false;
+        const j = await api('dashboard', Object.assign({ fresh: stale ? 1 : 0 }, emis ? { emis } : {}), 45000, fresh || !cached ? { now: 1 } : null);
+        if (j.ok && j.dash) { LS.set(key(emis), j.dash); LS.set(key(emis) + '_at', Date.now()); const t = target; if (t && (typeof t.el === 'function' || document.body.contains(t.el)) && key(t.emis) === key(emis)) paint(t.el, j.dash); }
+      } catch (e) { /* keep cached figures */ }
+    });
   }
   /** from a dashboard line to the screen that deals with it; an approvals type or an implementation colour is pre-selected */
   window.DASHGO = (view, x) => {

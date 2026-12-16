@@ -25,7 +25,9 @@ const REG = {
   async refresh(force) {
     if (!navigator.onLine || !S.emis) return;
     const cur = REG.get(); if (!force && cur && Date.now() - (cur.at || 0) < 10 * 60e3) return;
-    try { const j = await api('getRegister', { emis: S.emis, left: 1 }, cur ? 20000 : 60000); if (j.ok) { j.at = Date.now(); REG.set(j); } } catch (e) { }   // v4N.1: the first download may take up to a minute
+    const tk = 'reg:' + S.emis; if (!force && cur && Date.now() - ((S.tryAt || {})[tk] || 0) < 120e3) return;   // v4N.8b: no answer last time: wait 2 min
+    return once(tk, async () => { (S.tryAt = S.tryAt || {})[tk] = Date.now();
+      try { const j = await api('getRegister', { emis: S.emis, left: 1 }, cur ? 45000 : 60000, force || !cur ? { now: 1 } : null); if (j.ok) { j.at = Date.now(); REG.set(j); } } catch (e) { } });   // v4N.1: the first download may take up to a minute; v4N.8b: a refresh waits 45 s like the others (was 20 s)
   },
   students() { const r = REG.get(); return r ? r.students : []; },
   /* separate admission registers (v4M): stored key "M-968"; the school sees and prints the bare number with the register named */
