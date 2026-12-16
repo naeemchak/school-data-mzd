@@ -217,7 +217,7 @@ async function sync() {
     S.busy = busy ? Date.now() : 0;
     { const rest = outbox().filter(o => !done[o.client_id]); S.unsaved = LS.set('outbox', rest) ? [] : (S.unsaved || []).filter(o => !done[o.client_id]); }
     const sentReg = send.some(o => done[o.client_id] && REG_ACTIONS[o.action]), sentInst = send.some(o => done[o.client_id] && !QUIET[o.action]);
-    if (Object.keys(done).length) { S.dashStale = true; if (sentReg && typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); }   // figures change after a save
+    if (Object.keys(done).length) { S.dashStale = true; if (sentReg && typeof REG !== 'undefined' && S.emis) REG.refresh(true).then(() => { if (S.view === 'students' && BIND.students) BIND.students(); }); if (S.view === 'home' && $('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); S.watchStale = true; if (S.view === 'home' && typeof HOME !== 'undefined') HOME.bind(); }   // figures change after a save
     LS.set('errors', errs.slice(-50));
     if (j.results.some(x => !x.ok && !(x.busy || /lock timeout|server busy|too many simultaneous/i.test(x.error || '')))) toast('Some entries were not accepted. See Home.');
     else if (busy) toast('Server busy: ' + busy + ' entr' + (busy > 1 ? 'ies are' : 'y is') + ' safe on this phone and will be sent automatically. Do not enter again.');
@@ -325,7 +325,7 @@ function render() {
   if (!S.token) { document.body.classList.remove('wide', 'nav'); $('#side').hidden = true; $('#menu').hidden = true; $('#title').textContent = 'School Data · DEO Muzaffarabad'; $('#back').hidden = true; app.innerHTML = V.login(); bindLogin(); showSync(); return; }
   document.body.classList.add('nav'); $('#side').hidden = false; $('#menu').hidden = false;
   document.body.classList.toggle('viewer', VIEWONLY()); document.body.classList.toggle('verifier', role() === 'VERIFIER');
-  document.body.classList.toggle('wide', ['home', 'reports', 'report', 'institutions', 'search', 'review', 'approvals', 'attmonth', 'timetable', 'ttprint', 'impl', 'cert', 'mkgrid', 'mresult'].includes(S.view));
+  document.body.classList.toggle('wide', ['home', 'figures', 'reports', 'report', 'institutions', 'search', 'review', 'approvals', 'attmonth', 'timetable', 'ttprint', 'impl', 'cert', 'mkgrid', 'mresult'].includes(S.view));
   $('#back').hidden = !S.stack.length;
   const i = inst();
   const TOP = { verify: 'Verification', verifiers: 'Verifier logins', building: '', institutions: 'Institutions', search: 'Staff search', approvals: 'Approvals', review: 'Review', reports: 'Reports', report: 'Reports', settings: 'Settings', about: 'About' };
@@ -348,7 +348,7 @@ const BIND = {};
    Officers: every institution screen except lists, approvals, reports and printing.
    Schools: records only (staff record, student record, building profile, SMC member and meeting records); daily work stays open. */
 const LOCK = {
-  OFFICER_FREE: ['slcp', 'home', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms', 'ecards', 'scards', 'ephotos'],
+  OFFICER_FREE: ['slcp', 'home', 'figures', 'look', 'late', 'cover', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms', 'ecards', 'scards', 'ephotos'],
   SCHOOL_RECORDS: ['emp', 'student', 'building', 'smcm', 'smcmeet'],
   VIEW_IDS: ['stq', 'sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
   VIEW_WORDS: /^(\s*(print|pdf|make pdf|download|csv|refresh|open|view|show|back|today|yesterday|close|cancel|result cards?|award list|exam papers|service statement|ag forms?|monthly register|see|more|less|next|previous|details)\b)/i,
@@ -412,7 +412,7 @@ document.addEventListener('click', e => {
   }
   e.preventDefault(); e.stopPropagation(); LOCK.nudge();
 }, true);
-BIND.home = () => { if ($('#dash')) DASH.load($('#dash'), role() !== 'SCHOOL' ? S.emis : ''); if ($('#schpend')) SCHPEND.show(); };
+/* BIND.home: home.js (v4O) */
 /* v4N.5: an officer inside a school sees what of that school waits for his decision, and decides from there */
 const SCHPEND = {
   async show() {   // v4N.5.2: the server is asked for this school only (quick), waiting up to a minute; the result is kept for 2 minutes
@@ -491,41 +491,7 @@ function errorsCard() {
   <p class="muted">Correct and save these again.</p><button class="btn alt" onclick="LS.set('errors',[]);render()">Dismiss</button></div>`;
 }
 
-V.home = () => {
-  const i = inst(), d = D();
-  const officer = role() !== 'SCHOOL';
-  const primaryFees = i.level === 'Primary' && role() === 'SCHOOL';
-  const isOffice = i.level === 'Office';
-  const ret = (d && d.returned) || [];
-  const tReq = ((d && d.transfersOut) || []).filter(t => t.status === 'Awaiting outgoing institution').length;
-  const tAcc = ((d && d.transfersIn) || []).filter(t => t.status === 'Awaiting receiving institution').length;
-  const fixes = ((d && d.corrections) || []).filter(c => c.status === 'Pending' || String(c.decided_on || '').slice(0, 10) >= new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10)).slice(-8).reverse();
-  return `${errorsCard()}
-  ${ret.length ? `<div class="card"><h2>Returned for correction (${ret.length})</h2>${ret.map(x => `<div class="msg w"><b>${esc(x.what)}</b><br>${esc(x.remark || 'No reason given')}<div class="muted">${esc(x.by)} · ${esc(x.on)}</div></div>`).join('')}
-  <p class="muted">Correct the entry and save it again; it then goes back for approval.</p></div>` : ''}
-  ${tReq + tAcc ? `<div class="card"><b>${tReq ? tReq + ' transfer request(s) for your staff need your confirmation. ' : ''}${tAcc ? tAcc + ' transferred employee(s) to accept the joining.' : ''}</b><br><button class="btn" onclick="go('staff')">Open staff</button></div>` : ''}
-  ${officer && S.emis && i.level !== 'Office' ? '<div id="schpend"></div>' : ''}
-  ${fixes.length ? `<div class="card"><h2>Correction requests</h2>${fixes.map(c => `<div class="it"><div class="grow"><b>${esc(c.label || '')}</b><div class="sub">${esc(c.what || '')}</div>${c.decision_remark ? `<div class="sub">${esc(c.decision_remark)}</div>` : ''}</div><span class="badge ${c.status === 'Refused' ? 'w' : /Allowed/.test(c.status) ? 'ok' : 'n'}">${esc(c.status === 'Allowed' && c.open_until ? 'Allowed until ' + dmy(c.open_until) : c.status)}</span></div>`).join('')}</div>` : ''}
-  ${d ? '' : instMsg()}
-  <div id="dash"></div>
-  <h2 class="db-entry">Enter and update data <span>EMIS ${esc(S.emis)}${i.halqa ? ', ' + esc(i.halqa) : ''}${i.aeo_circle ? ', ' + esc(i.aeo_circle) : ''}</span></h2>
-  <div class="tiles">
-    <button class="tile" onclick="go('staff')"><b>Staff</b><small>Employees, service record, transfers</small><div class="ur">عملہ</div></button>
-    <button class="tile" onclick="go('posts')"><b>Posts</b><small>Sanctioned vs filled</small><div class="ur">آسامیاں</div></button>
-    ${isOffice ? '' : `<button class="tile" onclick="go('enrol')"><b>Enrolment</b><small>Monthly, class-wise</small><div class="ur">داخلہ</div></button>
-    <button class="tile" onclick="go('fees')"><b>Fees</b><small>${primaryFees ? 'Entered by AEO' : 'Collection and deposits'}</small><div class="ur">فیس</div></button>
-    <button class="tile" onclick="go('results')"><b>Results</b><small>Term, annual, monthly tests</small><div class="ur">نتائج</div></button>
-    <button class="tile" onclick="go('impl')"><b>Implementation</b><small>Your score and what is still to do</small><div class="ur">عمل درآمد</div></button>
-    <button class="tile" onclick="go('timetable')"><b>Timetable</b><small>Subjects, teachers and periods</small><div class="ur">ٹائم ٹیبل</div></button>
-    <button class="tile tile-att" onclick="go('attendance')"><b>Attendance</b><small>Teachers and students, today</small><div class="ur">حاضری</div></button>
-    <button class="tile" onclick="go('students')"><b>Students</b><small>${d && d.register && d.register.students ? d.register.students.length + ' enrolled in the register' : 'Admission register'}</small><div class="ur">طلبہ</div></button>
-    <button class="tile" onclick="go('building')"><b>Building</b><small>${d && d.facilities ? 'Facilities profile · ' + (d.facilities.status === 'Accepted' ? 'recorded' : String(d.facilities.status).toLowerCase()) : 'Facilities profile not entered yet'}</small><div class="ur">عمارت</div></button>`}
-    ${officer ? `<button class="tile" onclick="go('approvals')"><b>Approvals</b><small>${(S.boot && S.boot.pending) || 0} waiting</small><div class="ur">منظوری</div></button>` : ''}
-    <button class="tile" onclick="go('settings')"><b>Settings</b><small>Head's details, PIN, sign out</small></button>
-  </div>
-  <div id="dash2"></div>
-  ${DASH.credit()}`;
-};
+/* V.home: the school home page is in home.js (v4O) */
 
 /* ---------- posts ---------- */
 V.posts = () => {
@@ -613,6 +579,7 @@ V.staff = () => {
   ${sentOut.length ? `<div class="msg n">Transfer sent, waiting for the receiving institution to accept the joining: ${sentOut.map(t => `<b>${esc(t.name)}</b> → ${esc(t.to_name)}`).join(', ')}.</div>` : ''}
   ${out ? `<div class="card task" id="trout"><h2>Transfer of your staff: please confirm</h2><p class="muted">Another institution has asked for the record of these employees. Confirm the date of relieving, or reject if the employee has not been relieved or is the wrong person.</p><div class="list">${out}</div></div>` : ''}
   <div class="card"><h2>Staff (${d.employees.length})</h2>
+  ${role() === 'SCHOOL' ? `<button class="it tap postsln" onclick="go('posts')"><div class="grow"><b>Sanctioned and filled posts</b><div class="sub">${d.inst.level === 'Primary' ? 'Posts of primary schools are sanctioned at AEO circle level' : (d.posts || []).reduce((s, p) => s + Number(p.sanctioned || 0), 0) + ' sanctioned posts; vacant posts are worked out from the staff register'}</div></div><span class="chev">›</span></button>` : ''}
   <div class="actrow"><button class="btn" onclick="go('emp',{mode:'new'})">+ First-time entry</button><button class="btn alt" onclick="go('receive')">Receive transferred employee</button>${DEO_ROLE() ? `<button class="btn alt" onclick="go('ecards')">Print staff cards</button>` : !VIEWONLY() ? `<button class="btn alt" onclick="go('ephotos')">Photos for staff cards</button>` : ''}</div>
   ${pend.length ? `<div class="msg w">${pend.length} staff entr${pend.length > 1 ? 'ies' : 'y'} waiting to be sent.</div>` : ''}
   ${soon.length ? `<div class="msg">Retiring on reaching 60 in the next 3 months: ${soon.map(e => `<b>${esc(e.name)}</b> (${esc(dmy(d60(e)))})`).join(', ')}. The post becomes vacant on that date by itself; prepare the pension and LPR papers in time.</div>` : ''}
@@ -1683,8 +1650,7 @@ const NAV = (() => {
     return [
       { id: 'home', label: 'My school', icon: 'home', on: S.view === 'home', go: () => jump('home') },
       { id: 'impl', label: 'Implementation', icon: 'impl', on: S.view === 'impl', go: () => jump('impl') },
-      { id: 'staff', label: 'Staff', icon: 'staff', on: S.view === 'staff' || S.view === 'emp' || S.view === 'receive', go: () => jump('staff') },
-      { id: 'posts', label: 'Posts', icon: 'posts', on: S.view === 'posts', go: () => jump('posts') },
+      { id: 'staff', label: 'Staff and posts', icon: 'staff', on: S.view === 'staff' || S.view === 'emp' || S.view === 'receive' || S.view === 'posts', go: () => jump('staff') },
       { id: 'timetable', label: 'Timetable', icon: 'timetable', on: ['timetable', 'ttprint'].includes(S.view), go: () => jump('timetable') },
       { id: 'attendance', label: 'Attendance', icon: 'attendance', on: ['attendance', 'tatt', 'satt', 'attmonth'].includes(S.view), go: () => jump('attendance') },
       { id: 'students', label: 'Students', icon: 'students', on: ['students', 'student', 'withdraw', 'slc', 'simport', 'sleft', 'sprint', 'sregs', 'sreg', 'sfix', 'slcp'].includes(S.view), go: () => jump('students') },

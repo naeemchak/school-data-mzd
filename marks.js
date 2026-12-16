@@ -415,15 +415,23 @@ const MKP = {
       const doc = await PDFK.doc(true), W = doc.internal.pageSize.getWidth(), ms = MK.subjects(c, d).filter(x => x.kind === 'marks' && rows.some(r => MK.val(d, c.exam, r.s.adm_no, x.s) !== ''));
       const posOn = CLASSES.indexOf(c.class) >= CLASSES.indexOf(MK.rules().position_from);
       let y = MKP.head(doc, c, D(), 10, 'CLASS RESULT SHEET · Class ' + c.class + secPart(c.section) + (c.group ? ' (' + c.group + ')' : ''));
-      const head = ['Roll', 'Adm. No.', 'Student'].concat(ms.map(x => x.s + ' /' + x.max), ['Total', '%', 'Grade', 'Result'], posOn ? ['Pos.'] : []);
+      const head = ['Roll', 'Adm. No.', 'Student'].concat(ms.map(x => x.s + ' /' + x.max), ['Total', '%', 'Grade', 'Result', 'Failed in'], posOn ? ['Pos.'] : []);
       const annual = /Term-2/.test(c.exam), avg = MK.avgs(c, d);
-      const body = rows.map(r => [r.s.roll_no || '', REG.num(r.s.adm_no), r.s.name].concat(ms.map(x => { const z = r.det.find(q => q.x.s === x.s); return !z ? '–' : z.v2 === 'A' ? 'A' : annual ? MK.fm(z.r.mark) : z.v2; }), [fmtN(r.got) + '/' + fmtN(r.max), r.pct, r.grade, r.result], posOn ? [r.position || ''] : []));
-      if (Object.keys(avg.sub).length) body.push(['', '', 'Class average (all sections)'].concat(ms.map(x => avg.sub[x.s] != null ? fmtN(avg.sub[x.s]) : '–'), [avg.total != null ? fmtN(avg.total) : '–', '', '', ''], posOn ? [''] : []));
-      const fixed = [9, 14, 42], rest = W - 20 - fixed.reduce((a, b) => a + b, 0), tail = [16, 10, 10, 24].concat(posOn ? [9] : []), sw = Math.max(9, (rest - tail.reduce((a, b) => a + b, 0)) / Math.max(1, ms.length));
-      const cols = head.map((h, j) => ({ h, w: j < 3 ? fixed[j] : j < 3 + ms.length ? sw : tail[j - 3 - ms.length], align: j >= 3 && h !== 'Result' && h !== 'Grade' ? 'right' : 'left' }));
-      const pass = rows.filter(r => !r.fails).length;
-      PDFK.table(doc, { x: 10, y, cols, rows: body, fs: ms.length > 9 ? 6.5 : 7.5, top: 10, bold: (x, i) => i === rows.length, shade: (x, i) => i === rows.length ? [240, 243, 241] : null });
-      PDFK.footer(doc, `${annual ? 'Annual marks: (Term-1 + Term-2) / 2 · ' : ''}${rows.length} students · passed ${pass} (${Math.round(pass * 100 / rows.length)}%) · pass mark ${MK.rules().pass_pct}% in every subject · ${dmy(today())}`);
+      // v4N.8.1: a failing mark carries *, the subjects failed are named, and a student with a subject not yet entered is "Incomplete" (no grade, no result)
+      const gap = r => ms.filter(x => !r.det.some(q => q.x.s === x.s)).length, none = MK.subjects(c, d).filter(x => x.kind === 'marks' && !x.elective && !ms.some(m => m.s === x.s)).map(x => x.s);
+      rows.forEach(r => { r._gap = gap(r); });
+      const short = n => n.length > 18 ? n.split(/[\s/&]+/).filter(Boolean).slice(0, 2).join(' ') : n;
+      const body = rows.map(r => [r.s.roll_no || '', REG.num(r.s.adm_no), r.s.name].concat(ms.map(x => { const z = r.det.find(q => q.x.s === x.s); return !z ? '–' : z.v2 === 'A' ? 'A*' : (annual ? MK.fm(z.r.mark) : z.v2) + (z.r.pass ? '' : '*'); }), r._gap ? [fmtN(r.got) + '/' + fmtN(r.max), '', '–', 'Incomplete', ''] : [fmtN(r.got) + '/' + fmtN(r.max), r.pct, r.grade, r.result, r.failed.map(short).join(', ')], posOn ? [r._gap ? '' : r.position || ''] : []));
+      if (Object.keys(avg.sub).length) body.push(['', '', 'Class average (all sections)'].concat(ms.map(x => avg.sub[x.s] != null ? fmtN(avg.sub[x.s]) : '–'), [avg.total != null ? fmtN(avg.total) : '–', '', '', '', ''], posOn ? [''] : []));
+      const fixed = [9, 14, 42], rest = W - 20 - fixed.reduce((a, b) => a + b, 0), tail = [16, 10, 10, 20, 26].concat(posOn ? [9] : []), sw = Math.max(9, (rest - tail.reduce((a, b) => a + b, 0)) / Math.max(1, ms.length));
+      const cols = head.map((h, j) => ({ h, w: j < 3 ? fixed[j] : j < 3 + ms.length ? sw : tail[j - 3 - ms.length], align: j >= 3 && h !== 'Result' && h !== 'Grade' && h !== 'Failed in' ? 'right' : 'left' }));
+      const done = rows.filter(r => !r._gap), pass = done.filter(r => !r.fails).length, inc = rows.length - done.length;
+      const yEnd = PDFK.table(doc, { x: 10, y, cols, rows: body, fs: ms.length > 9 ? 6.5 : 7.5, top: 10, bold: (x, i) => i === rows.length, shade: (x, i) => i === rows.length ? [240, 243, 241] : null });
+      // what the sheet does not yet cover, under the table
+      const notes = [`Pass mark ${MK.rules().pass_pct}% in every subject: a student below it in any subject fails (grade F) whatever the total. * = below the pass mark; A = absent.`]
+        .concat(inc ? [`${inc} student${inc > 1 ? 's' : ''} "Incomplete": the marks of a subject are not yet entered for ${inc > 1 ? 'them' : 'this student'}.`] : [], none.length ? [`No marks entered yet, so not in the totals: ${none.join(', ')}.`] : []);
+      doc.setFontSize(7.5); doc.setTextColor(60); let yy = (yEnd || y) + 5; notes.forEach(n => { const ls = doc.splitTextToSize(PDFK.t(n), W - 20); if (yy + ls.length * 3.4 > doc.internal.pageSize.getHeight() - 12) { doc.addPage(); yy = 14; } doc.text(ls, 10, yy); yy += ls.length * 3.4 + 1; }); doc.setTextColor(0);
+      PDFK.footer(doc, `${annual ? 'Annual marks: (Term-1 + Term-2) / 2 · ' : ''}${done.length} students complete · passed ${pass}${done.length ? ' (' + Math.round(pass * 100 / done.length) + '%)' : ''}${inc ? ' · ' + inc + ' incomplete' : ''} · ${dmy(today())}`);
       await PDFK.save(doc, `Result sheet ${c.class}${secPart(c.section)} ${MK.title(c)}`);
     } catch (e) { toast(e.message || String(e)); }
   }

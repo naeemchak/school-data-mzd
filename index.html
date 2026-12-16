@@ -411,6 +411,47 @@ body.locked #app button[data-lk],body.locked #app select[data-lk]{opacity:.45}
 .famr{display:grid;grid-template-columns:1fr 2fr 2fr 1.4fr;gap:6px;margin-bottom:6px}@media(max-width:600px){.famr{grid-template-columns:1fr 1fr}}
 body.viewer.verifier #app:before{content:'Verifier access \00B7  staff records are opened to be verified against the service book'}
 .svbox{border:2px solid var(--ok)}
+
+/* v4O school home */
+.home{max-width:1200px;margin:0 auto}
+.hh{background:var(--pine);color:#fff;border-radius:var(--r);padding:16px 16px 12px;display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:center;border-bottom:4px solid var(--accent)}
+.hh h2{margin:0;font-size:20px;font-weight:600;line-height:1.25;color:#fff}.hh-m{font-size:13px;opacity:.85;margin-top:3px}.hh-head{font-size:13.5px;margin-top:7px;opacity:.95}.hh-head a{color:#fff}
+.hh-day{grid-column:1/3;font-size:13px;border-top:1px solid rgba(255,255,255,.18);padding-top:8px;opacity:.95}
+.hring{position:relative;width:74px;height:74px;padding:0;border:0;background:none;color:#fff;cursor:pointer;border-radius:50%}
+.hring b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:20px;line-height:1}.hring small{font-size:10px;font-weight:400;opacity:.8;margin-top:3px}
+.hsec{display:flex;justify-content:space-between;align-items:baseline;margin:18px 2px 8px}.hsec h3{margin:0;font-size:13.5px;font-weight:600;color:var(--mute)}.hsec .ur{font-size:15px;color:var(--mute)}
+.pi{width:44px;height:44px;flex:none}.pi .pf{fill:var(--brand2);stroke:var(--brand);stroke-width:2.2;stroke-linejoin:round}.pi .pl{fill:none;stroke:var(--brand);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.pi .pc{fill:var(--card);stroke:var(--brand);stroke-width:2}.pi .pa{fill:var(--accent)}.pi .pa2{fill:none;stroke:var(--accent);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.htoday{background:var(--card);border:1.5px solid var(--brand);border-radius:var(--r);padding:14px 16px;display:grid;grid-template-columns:52px 1fr;gap:12px}
+.htoday .pi{width:50px;height:50px}.htoday h4{margin:0;font-size:17px;display:flex;justify-content:space-between;align-items:baseline}.htoday h4 .ur{font-size:16px}
+.htoday.closed{border-color:var(--line)}.htoday.closed p{margin:6px 0 0;color:var(--mute)}
+.hfig{display:flex;gap:12px;margin-top:8px}.hfig>div{flex:1;min-width:0}.hfig b{font-size:22px;font-variant-numeric:tabular-nums;font-weight:600}.hfig b small{font-size:14px;color:var(--mute);font-weight:400}
+.hfig span{display:block;font-size:12.5px;color:var(--mute)}.hfig em{display:block;font-style:normal;font-size:11.5px;color:var(--mute);margin-top:2px}
+.hbar{height:6px;border-radius:3px;background:var(--track);margin-top:5px;overflow:hidden}.hbar i{display:block;height:100%;background:var(--v1)}
+.hchips{grid-column:1/3;display:flex;gap:6px;flex-wrap:wrap}.hc{font-size:12.5px;border-radius:999px;padding:3px 10px;background:var(--infobg);color:var(--info)}.hc.w{background:var(--warnbg);color:var(--warn)}.hc.bad{background:var(--badbg);color:var(--bad)}.hc.ok{background:var(--okbg);color:var(--ok)}
+.hgo{grid-column:1/3;display:flex;gap:8px}.hgo .btn{flex:1;margin:0}
+.hweek{list-style:none;margin:0;padding:4px 16px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.hweek li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.hweek li:first-child{border-top:0}.hweek li.tap{cursor:pointer}
+.hweek li.hmore{display:block;padding:4px 0 10px;border-top:0}.hweek li.hmore[hidden]{display:none}
+.hn{min-width:34px;height:30px;padding:0 6px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-weight:600;background:var(--infobg);color:var(--info);font-variant-numeric:tabular-nums}
+.hn.w{background:var(--warnbg);color:var(--warn)}.hn.bad{background:var(--badbg);color:var(--bad)}.hn.ok{background:var(--okbg);color:var(--ok)}.hn.star{background:#fbf1dc;color:#8a5a00}
+@media (prefers-color-scheme:dark){.hn.star{background:#33280f;color:var(--accent)}}
+.ht{flex:1;font-size:14.5px;min-width:0}.ht small{display:block;color:var(--mute);font-size:12.5px;margin-top:1px}
+.htiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.htile{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 12px 11px;text-align:start;display:flex;flex-direction:column;gap:4px;min-height:132px;font:inherit;color:inherit;cursor:pointer}
+.htile.wide{grid-column:1/-1;min-height:0}.htile:active{transform:scale(.99)}
+.htop{display:flex;justify-content:space-between;align-items:flex-start}.htile .pi{width:40px;height:40px}
+.hnm{display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:4px}.hnm b{font-size:15.5px;font-weight:600}.hnm .ur{font-size:15px}
+.hst{font-size:12.5px;color:var(--mute);line-height:1.35;margin-top:auto}
+.hpill{font-size:11.5px;border-radius:999px;padding:2px 8px;white-space:nowrap;background:var(--okbg);color:var(--ok)}.hpill.w{background:var(--warnbg);color:var(--warn)}.hpill.n{background:var(--infobg);color:var(--info)}.hpill.bad{background:var(--badbg);color:var(--bad)}
+.hglance{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:4px 16px 12px}
+.hglance>div{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line);align-items:baseline}.hglance>div:first-child{border-top:0}
+.hglance b{min-width:74px;font-size:13.5px}.hglance span{flex:1;font-size:14px}.hglance i{font-style:normal;color:var(--mute)}.hglance .btn{margin:4px 0 0}
+.lk.high{border-left:4px solid var(--bad)}.lk-h{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.lk-s{margin:8px 0;padding-left:18px}.lk-s li{margin:3px 0}
+.lk-l{font-size:13px;color:var(--mute);margin:6px 0}.lk-a{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.lk-a .btn{margin:0;flex:1 1 30%}.lk-call{display:inline-block;margin:4px 0 6px}
+.lrule summary{cursor:pointer;font-weight:600}.postsln{width:100%;text-align:start;background:none;border:1px solid var(--line);border-radius:var(--r2);margin:6px 0 10px;font:inherit;color:inherit}
+@media(min-width:1000px){.hcols{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}}
+@media (prefers-reduced-motion:reduce){.htile:active{transform:none}}
 </style>
 </head>
 <body>
@@ -437,6 +478,7 @@ body.viewer.verifier #app:before{content:'Verifier access \00B7  staff records a
 <script src="emblems.js"></script>
 <script src="cards.js"></script>
 <script src="verifiers.js"></script>
+<script src="home.js"></script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>

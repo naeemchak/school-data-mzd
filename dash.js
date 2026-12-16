@@ -293,6 +293,7 @@ const DASH = (() => {
   let target = null;
   /** hero goes into el; the detail grid into #dash2 when the page has one (school home puts data entry in between) */
   function paint(el, d) {
+    if (typeof el === 'function') return el(d);   // v4O: the school home takes the figures and draws them itself
     const r = render(d), el2 = document.getElementById('dash2');
     // school home: what needs attention comes straight after the summary, before data entry (v4L)
     if (el2) { el.innerHTML = r.hero + r.att; el2.innerHTML = r.rest; bindTips(el2); } else { el.innerHTML = r.hero + r.grid; }
@@ -302,7 +303,7 @@ const DASH = (() => {
     target = { el, emis };
     const cached = LS.get(key(emis));
     if (cached) paint(el, cached);
-    else el.innerHTML = `<div class="db-loading">${navigator.onLine ? 'Loading figures…' : 'Figures appear here after the first connection to the internet.'}</div>`;
+    else if (typeof el !== 'function') el.innerHTML = `<div class="db-loading">${navigator.onLine ? 'Loading figures…' : 'Figures appear here after the first connection to the internet.'}</div>`;
     if (!navigator.onLine) return;
     // v4N.3: figures less than a minute old are not asked for again; after a send, fresh figures at most every 3 minutes
     const at = LS.get(key(emis) + '_at', 0), age = Date.now() - at;
@@ -311,7 +312,7 @@ const DASH = (() => {
     try {
       const stale = fresh || S.dashStale; S.dashStale = false;
       const j = await api('dashboard', Object.assign({ fresh: stale ? 1 : 0 }, emis ? { emis } : {}));
-      if (j.ok && j.dash) { LS.set(key(emis), j.dash); LS.set(key(emis) + '_at', Date.now()); if (target && target.el === el && document.body.contains(el)) paint(el, j.dash); }
+      if (j.ok && j.dash) { LS.set(key(emis), j.dash); LS.set(key(emis) + '_at', Date.now()); if (target && target.el === el && (typeof el === 'function' || document.body.contains(el))) paint(el, j.dash); }
     } catch (e) { /* keep cached figures */ }
   }
   /** from a dashboard line to the screen that deals with it; an approvals type or an implementation colour is pre-selected */
