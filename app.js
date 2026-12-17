@@ -381,7 +381,7 @@ const BIND = {};
    Officers: every institution screen except lists, approvals, reports and printing.
    Schools: records only (staff record, student record, building profile, SMC member and meeting records); daily work stays open. */
 const LOCK = {
-  OFFICER_FREE: ['slcp', 'home', 'figures', 'look', 'late', 'cover', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms', 'ecards', 'scards', 'ephotos'],
+  OFFICER_FREE: ['slcp', 'home', 'calendar', 'figures', 'look', 'late', 'cover', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms', 'ecards', 'scards', 'ephotos'],
   SCHOOL_RECORDS: ['emp', 'student', 'building', 'smcm', 'smcmeet'],
   VIEW_IDS: ['stq', 'sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
   VIEW_WORDS: /^(\s*(print|pdf|make pdf|download|csv|refresh|open|view|show|back|today|yesterday|close|cancel|result cards?|award list|exam papers|service statement|ag forms?|monthly register|see|more|less|next|previous|details)\b)/i,
@@ -1638,7 +1638,8 @@ const ICON = {
   timetable: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11M3 14.5h18"/></svg>',
   smc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="7" r="3"/><circle cx="5" cy="10" r="2.3"/><circle cx="19" cy="10" r="2.3"/><path d="M7 20a5 5 0 0 1 10 0M1.5 19a3.6 3.6 0 0 1 5.5-3M22.5 19a3.6 3.6 0 0 0-5.5-3"/></svg>',
   students: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="7" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0M3 11h3M18 11h3"/></svg>',
-  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>'
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>',
+  calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8 14h2M14 14h2M8 17h2"/></svg>'
 };
 
 const NAV = (() => {
@@ -1659,6 +1660,7 @@ const NAV = (() => {
       { id: 'search', label: 'Staff search', icon: 'search', on: S.view === 'search', go: () => jump('search') },
       { id: 'approvals', label: 'Approvals', icon: 'check', count: p, on: S.view === 'approvals' || S.view === 'review', go: () => jump('approvals') },
       { id: 'reports', label: 'Reports', icon: 'report', on: S.view === 'reports' || S.view === 'report', go: () => jump('reports') },
+      { id: 'calendar', label: 'Calendar', icon: 'calendar', on: S.view === 'calendar', go: () => jump('calendar') },
       ...(String(S.user.code).toUpperCase() === 'DEO' && role() === 'DEO_OFFICE' ? [{ id: 'verifiers', label: 'Verifier logins', icon: 'staff', on: S.view === 'verifiers', go: () => jump('verifiers') }] : []),
       { sec: S.emis && S.emis !== S.user.scope ? (i.name || S.emis) : '' },
       ...(S.emis && S.emis !== S.user.scope ? [
@@ -1693,6 +1695,7 @@ const NAV = (() => {
       { id: 'building', label: 'Building', icon: 'building', on: S.view === 'building', go: () => jump('building') },
       { id: 'smc', label: 'School committee (SMC)', icon: 'smc', on: ['smc', 'smcm', 'smcmeet'].includes(S.view), go: () => jump('smc') },
       { id: 'reports', label: 'Reports', icon: 'report', on: S.view === 'reports' || S.view === 'report', go: () => jump('reports') },
+      { id: 'calendar', label: 'School calendar', icon: 'calendar', on: S.view === 'calendar', go: () => jump('calendar') },
       { sec: '' },
       { id: 'settings', label: 'Settings', icon: 'settings', on: S.view === 'settings', go: () => jump('settings') },
       { id: 'about', label: 'About', icon: 'info', on: S.view === 'about', go: () => jump('about') }
@@ -2200,6 +2203,14 @@ BIND.review = async x => {
       <b>Age at appointment</b><span class="warn">${esc(it.age)}</span><b>Present post</b><span>${esc(e.own_designation || e.designation)}</span></div>
       <div class="msg w">Under-18 appointments were allowed for a time long ago. Approve only after seeing the <b>appointment order</b> and the <b>matriculation certificate</b> (proof of age). If the dates were typed wrongly, return the record for correction.</div>
       <label>Documents seen (order No. and date, certificate) *</label><input id="agedoc" placeholder="e.g. Order No. 1234 dt 01-06-1986; matric certificate seen">`;
+  }
+  if (x.sheet === 'Calendar') {   // v4P: a school reports its own closure
+    const r = it.request, mk = it.marked;
+    html = `<div class="kv2"><b>Institution</b><span>${esc(nameCase(it.station))}</span><b>Closed on</b><span>${esc(dmy(r.from))}</span><b>Reason given</b><span>${esc(r.reason)}${r.who === 'students' ? ' (students only)' : ''}</span>
+      <b>Reported by</b><span>${esc(r.entered_by)} on ${esc(dmy(String(r.entered_on).slice(0, 10)))}</span>${mk ? `<b>Attendance that day</b><span>${esc(mk.staff || 0)} staff marked, ${esc(mk.classes || 0)} classes marked</span>` : ''}</div>
+      ${it.already ? `<div class="msg">That day is already off in the district calendar (${esc(it.already)}).</div>` : ''}
+      ${(it.recent || []).length ? `<p class="muted">Other closures reported by this school in the last 90 days: ${it.recent.map(x => esc(dmy(x.date)) + ' ' + esc(x.reason) + ' (' + esc(x.status.toLowerCase()) + ')').join('; ')}</p>` : ''}
+      <p class="muted"><b>Approve</b>: the day is not a working day for this school (no absences; attendance marked that day does not count). <b>Return</b>: it stays a working day.</p>`;
   }
   if (x.sheet === 'Facilities') {
     const f = it.rows[0];

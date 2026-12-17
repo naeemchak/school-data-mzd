@@ -29,7 +29,7 @@ const REG = {
     return once(tk, async () => { (S.tryAt = S.tryAt || {})[tk] = Date.now();
       try { const j = await api('getRegister', { emis: S.emis, left: 1 }, cur ? 45000 : 60000, force || !cur ? { now: 1 } : null); if (j.ok) { j.at = Date.now(); REG.set(j); } } catch (e) { } });   // v4N.1: the first download may take up to a minute; v4N.8b: a refresh waits 45 s like the others (was 20 s)
   },
-  students() { const r = REG.get(); return r ? r.students : []; },
+  students() { const r = REG.get(); return (r && r.students) || []; },
   /* separate admission registers (v4M): stored key "M-968"; the school sees and prints the bare number with the register named */
   RN: { P: 'Primary', M: 'Middle', H: 'High', HS: 'Higher Secondary' }, RF: { P: 'ECE', M: 'VI', H: 'IX', HS: 'XI' },
   allowed() { const i = inst() || {}; return ((S.boot && S.boot.meta.regsByLevel) || {})[i.level] || { Primary: ['P'], Middle: ['P', 'M'], High: ['P', 'M', 'H'], 'Higher Secondary': ['P', 'M', 'H', 'HS'] }[i.level] || ['P']; },

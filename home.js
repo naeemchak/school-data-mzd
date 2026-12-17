@@ -48,7 +48,8 @@ const HOME = (() => {
     return `<header class="hh"><div class="hh-id"><h2>${esc(nameCase(i.name || S.emis))}</h2><div class="hh-m">${meta}</div>
       <div class="hh-head">${i.head_name ? 'Head: ' + esc(i.head_name) : own() ? `<a href="#" onclick="go('settings');return false">Enter the head's name</a>` : 'Head: not entered'}</div></div>
       ${i.level === 'Office' ? '' : ring(w && typeof w.impl === 'number' ? w.impl : null)}
-      <div class="hh-day">${esc(longDate(t))} · ${closed ? esc(closed) : 'School day'}${due && i.level !== 'Office' ? ` · <b>${esc(due.exam.replace(/^\d{4}-\d{2} /, ''))} result due ${due.n === 0 ? 'today' : due.n === 1 ? 'tomorrow' : 'in ' + due.n + ' days'}</b>` : ''}</div></header>`;
+      <div class="hh-day">${esc(longDate(t))} · ${closed ? esc(closed) : 'School day'}${(() => { if (typeof CAL === 'undefined' || closed || i.level === 'Office') return ''; const u = CAL.upcoming(i.emis || S.emis, 8).filter(x => x.date > t)[0];   // v4P: the next day off
+        return u ? ' · next day off ' + esc(new Date(u.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })) : ''; })()}${due && i.level !== 'Office' ? ` · <b>${esc(due.exam.replace(/^\d{4}-\d{2} /, ''))} result due ${due.n === 0 ? 'today' : due.n === 1 ? 'tomorrow' : 'in ' + due.n + ' days'}</b>` : ''}</div></header>`;
   }
 
   /** today's figures: the server's, or the phone's own marking when it is ahead (marked offline, not yet sent) */
@@ -146,7 +147,7 @@ const HOME = (() => {
       [R && R.exam ? 'Latest: ' + esc(R.examLabel || R.exam) + (R.appeared ? ` · ${Math.round(R.passed * 100 / R.appeared)}% passed` : '') : 'No result entered yet', due ? `${esc(due.exam.replace(/^\d{4}-\d{2} /, ''))} due ${dmy(due.date)}` : ''].filter(Boolean).join(' · '),
       due ? (dueEx ? 'Entered' : due.n <= 14 ? 'Due in ' + due.n + ' days' : 'Due ' + dmy(due.date).slice(0, 5)) : R && R.exam ? 'Entered' : 'To enter', due ? (dueEx ? '' : due.n <= 7 ? 'bad' : 'w') : R && R.exam ? '' : 'w', 'results', true);
     let kids = null, inc = null;
-    if (typeof REG !== 'undefined' && REG.get()) { const st = REG.students(); kids = st.length; inc = typeof STU !== 'undefined' ? st.filter(s => STU.missing(s).length).length : null; }
+    if (typeof REG !== 'undefined' && REG.get()) { const st = REG.students() || []; kids = st.length; inc = typeof STU !== 'undefined' ? st.filter(s => STU.missing(s).length).length : null; }
     else if (ds && ds.reg && ds.reg.schools) kids = ds.reg.enrolled;
     const stuT = tile('children', 'Students', 'طلبہ', kids == null ? 'Admission register' : plural(kids, 'child', 'children') + ' in the register', kids == null || !kids ? 'To start' : inc ? inc + ' incomplete' : inc === 0 ? 'Complete' : '', kids == null || !kids || inc ? 'w' : '', 'students');
     const tt = d.tt && d.tt.sections && d.tt.sections.length ? { sections: d.tt.sections.length, withGrid: d.tt.sections.filter(s => (d.tt.grid || []).some(g => g.class === s.class && (g.section || '') === (s.section || ''))).length } : w && w.tt;

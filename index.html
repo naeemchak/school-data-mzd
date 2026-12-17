@@ -412,6 +412,8 @@ body.locked #app button[data-lk],body.locked #app select[data-lk]{opacity:.45}
 body.viewer.verifier #app:before{content:'Verifier access \00B7  staff records are opened to be verified against the service book'}
 .svbox{border:2px solid var(--ok)}
 
+/* v4P calendar */
+.calit{align-items:flex-start}.calact{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:45%}.calday{display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 8px}.calday .ck{display:flex;gap:6px;align-items:center;font-weight:400}
 /* v4O school home */
 .hwarm{max-width:1200px;margin:0 auto 8px;font-size:13px;color:var(--mute);background:var(--infobg);border-radius:var(--r2);padding:7px 12px}
 .home{max-width:1200px;margin:0 auto}
@@ -479,6 +481,7 @@ body.viewer.verifier #app:before{content:'Verifier access \00B7  staff records a
 <script src="emblems.js"></script>
 <script src="cards.js"></script>
 <script src="verifiers.js"></script>
+<script src="cal.js"></script>
 <script src="home.js"></script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
 </body>

@@ -16,6 +16,7 @@ const ATTC = {
     return { assembly: t.assembly, close: fri ? (level === 'Higher Secondary' ? t.friHSS : t.fri) : t.close, friday: fri };
   },
   closed(date, students) {
+    if (typeof CAL !== 'undefined') { const c = CAL.off(date, S.emis, !!students); if (c !== undefined) return c; }   // v4P: the district calendar (weekly off days, vacations, closures)
     if (new Date(date + 'T12:00:00Z').getUTCDay() === 0) return 'Sunday';
     const a = ATTC.m(), md = date.slice(5); const v = a.vacations.concat(students ? a.studentVacations : []).find(r => ATTC.inRange(md, r)); return v ? v.name : '';
   },
@@ -63,8 +64,10 @@ BIND.attendance = arg => {
     const tm = ATTC.timings(date, i.level);
     const staff = ATTC.staff(), tr = (mo.teachers || []).filter(r => r.date === date && r.status);
     const pres = tr.filter(r => r.status === 'Present'), half = tr.filter(r => r.status === 'Half leave').length, late = pres.filter(r => Number(r.late_min) > 0).length, nodep = tr.filter(r => (r.status === 'Present' || r.status === 'Half leave') && !r.departure).length;
-    $('#ainfo').innerHTML = closedT ? `<div class="msg">${esc(closedT)}: no attendance is due.</div>`
-      : day.closed ? `<div class="msg">Marked as closed: ${esc(day.closed)}. <a href="#" id="reopen">Undo</a></div>`
+    const ce = typeof CAL !== 'undefined' ? CAL.info(date, S.emis, false) : null, wt = typeof CAL !== 'undefined' ? CAL.waiting(S.emis, date) : null;   // v4P
+    $('#ainfo').innerHTML = closedT ? `<div class="msg">${esc(closedT)}: no attendance is due.${ce && ce.entry && ce.entry.order_no ? ' ' + esc(CAL.order(ce.entry)) + '.' : ''}</div>`
+      : day.closed ? `<div class="msg">Closed: ${esc(day.closed)}. <a href="#" id="reopen">Undo</a></div>`
+      : wt ? `<div class="msg w">Closure reported (${esc(wt.reason)}): waiting for the supervising officer's approval. Until approved, this is a working day: mark attendance if the school opened.</div>`
       : `<p class="muted">Assembly <b>${tm.assembly}</b> · closing <b>${tm.close}</b>${tm.friday ? ' (Friday)' : ''} · mark arrivals by <b>${a.cutoff}</b>${date < a.start ? `<br>Teacher attendance is required from ${dmy(a.start)}; marking before that is practice.` : ''}</p>`;
     const working = !closedT && !day.closed;
     const cls = ATTC.classes(), sr = (mo.students || []).filter(r => r.date === date);
@@ -80,10 +83,14 @@ BIND.attendance = arg => {
             <span class="badge ${r ? 'o' : 'w'}">${r ? 'Done' : 'Not marked'}</span><span class="chev">›</span></div>`; }).join('')}</div>`}</div>
       <div class="card"><div class="list">
         <div class="it tap" onclick="go('attmonth',{month:'${m}'})"><div class="grow"><b>Monthly register</b><div class="sub">${monthLabel(m)}: every day for every teacher</div></div><span class="chev">›</span></div>
-        <div class="it tap" id="aclose"><div class="grow"><b>School closed on this day</b><div class="sub">Gazetted or local holiday, emergency</div></div><span class="chev">›</span></div>
+        ${wt ? '' : `<div class="it tap" id="aclose"><div class="grow"><b>School closed on this day</b><div class="sub">${role() === 'SCHOOL' ? 'Local reason only; counts after the supervising officer approves' : 'Local reason; counts at once'}</div></div><span class="chev">›</span></div>`}
       </div></div>`;
-    const rc = $('#aclose'); if (rc) rc.onclick = () => { const reason = prompt('Why was the school closed? (e.g. gazetted holiday, local holiday, snow, emergency)'); if (!reason) return;
-      queue('markClosed', { emis: S.emis, date, reason }, 'Closed ' + dmy(date)); const v = ATTC.month(m); v.daily = (v.daily || []).filter(r => r.date !== date).concat([{ date, closed: reason }]); ATTC.setMonth(m, v); draw(); };
+    // v4P: a school's own closure counts once the supervising officer approves it (AEO / DDEO / DEO office); an officer's counts at once
+    const rc = $('#aclose'); if (rc) rc.onclick = () => { const reason = prompt(role() === 'SCHOOL' ? 'Why was the school closed? (local reason: funeral, flood on the road, polling station…). It counts once your supervising officer approves it. District holidays and vacations are declared by the DEO and need no request.' : 'Why was the school closed?'); if (!reason) return;
+      queue('markClosed', { emis: S.emis, date, reason }, 'Closure ' + dmy(date) + (role() === 'SCHOOL' ? ' (for approval)' : ''));
+      if (role() === 'SCHOOL') LS.set('cal_req_' + S.emis + '_' + date, { reason, from: date, emis: S.emis, status: 'Waiting' });
+      else { const v = ATTC.month(m); v.daily = (v.daily || []).filter(r => r.date !== date).concat([{ date, closed: reason }]); ATTC.setMonth(m, v); }
+      draw(); };
     const ro = $('#reopen'); if (ro) ro.onclick = e => { e.preventDefault(); queue('markClosed', { emis: S.emis, date, reason: '' }, 'Reopened ' + dmy(date)); const v = ATTC.month(m); v.daily = (v.daily || []).filter(r => r.date !== date); ATTC.setMonth(m, v); draw(); };
   };
   document.querySelectorAll('.adq .chip').forEach(b => b.onclick = () => { const d = new Date(); d.setDate(d.getDate() - Number(b.dataset.d)); const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
