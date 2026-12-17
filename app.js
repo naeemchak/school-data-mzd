@@ -168,21 +168,33 @@ const DEVICE = () => { let d = LS.get('device', ''); if (!d) { d = uid().slice(-
    wait about 30 s, then 90 s, then 4 min (at a random moment, so phones do not all come back together); the copy on the phone
    is shown meanwhile. Sending entries, signing in and a first download are never held. The first answer clears the wait. */
 const BG = { watch: 1, dashboard: 1, bootstrap: 1, getAttendance: 1, getRegister: 1, implementation: 1, cardGate: 1, getInstitution: 1, reportList: 1, getTimetable: 1 };
+/* v4O.2: the wait and the "asked lately" marks are kept in this phone's storage, so reopening the app, reloading it or opening a
+   second tab does not start them afresh (17 Dec Log: one phone sent 20–55 downloads in two minutes, each reopening a new one). */
 const HOLD = {
-  on() { return Date.now() < (S.apiHold || 0); },
-  fail() { S.apiBack = Math.min((S.apiBack || 0) + 1, 3); S.apiHold = Date.now() + [30, 90, 240][S.apiBack - 1] * 1000 * (0.6 + Math.random() * 0.8); },
-  ok() { S.apiBack = 0; S.apiHold = 0; }
+  get() { return LS.get('net_hold', { until: 0, back: 0 }); },
+  on() { return Date.now() < (HOLD.get().until || 0); },
+  fail() { const back = Math.min((HOLD.get().back || 0) + 1, 3); LS.set('net_hold', { back, until: Date.now() + [30, 90, 240][back - 1] * 1000 * (0.6 + Math.random() * 0.8) }); },
+  ok() { const h = HOLD.get(); if (h.until || h.back) LS.set('net_hold', { until: 0, back: 0 }); }
+};
+/** a background download tried less than 2 minutes ago and not yet answered (still out, or failed) is not sent again, from any tab */
+const ASKED = {
+  key: (a, p) => 'net_try_' + a + '_' + ((p && p.emis) || '') + (p && p.month ? '_' + p.month : ''),
+  recent(a, p) { return Date.now() - LS.get(ASKED.key(a, p), 0) < 120e3; },
+  mark(a, p) { LS.set(ASKED.key(a, p), Date.now()); },
+  clear(a, p) { try { localStorage.removeItem('sds_' + ASKED.key(a, p)); } catch (e) { } },
+  clearAll() { try { Object.keys(localStorage).filter(k => k.indexOf('sds_net_try_') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { } }
 };
 /** v4N.8b: one request of each kind at a time; a second ask while the first is still out waits for the same answer */
 const INFLIGHT = {};
 function once(key, fn) { if (INFLIGHT[key]) return INFLIGHT[key]; const p = Promise.resolve().then(fn).finally(() => { delete INFLIGHT[key]; }); INFLIGHT[key] = p; return p; }
 async function api(action, payload, ms, opt) {
   const bg = BG[action] && !(opt && opt.now);
-  if (bg && HOLD.on()) { const x = new Error('The server is busy. Showing the copy saved on this phone.'); x.weak = true; x.held = true; throw x; }   // no request sent
+  if (bg && (HOLD.on() || Date.now() < (S.warmUntil || 0) || ASKED.recent(action, payload))) { const x = new Error('The server is busy. Showing the copy saved on this phone.'); x.weak = true; x.held = true; throw x; }   // no request sent (v4O.2: also while the morning update waits, and when asked less than 2 min ago)
+  if (BG[action]) ASKED.mark(action, payload);
   let r; try { r = await fetchT(API_URL, { method: 'POST', body: JSON.stringify({ action, payload, token: S.token, operator: S.operator, device: DEVICE() }) }, ms || 45000); }   // v4N.8: 45 s (was 20 s): a phone that gave up early made the server do the same work twice
   catch (e) { if (e.weak || navigator.onLine) HOLD.fail(); if (e.weak && !bg) toast(e.message); throw e; }   // v4N.8b: background downloads fail quietly (the phone copy stays on screen)
   let j; try { j = await readJson(r); } catch (e) { HOLD.fail(); throw e; }
-  if (!j.ok && /too many simultaneous|server busy|lock timeout/i.test(j.error || '')) HOLD.fail(); else HOLD.ok();
+  if (!j.ok && /too many simultaneous|server busy|lock timeout/i.test(j.error || '')) HOLD.fail(); else { HOLD.ok(); if (BG[action] && j.ok) ASKED.clear(action, payload); }
   if (j.auth) { signOut(true); throw new Error(j.error); }
   return j;
 }
@@ -265,14 +277,14 @@ const D = () => LS.get(instKey(S.emis), null);
 const saveD = d => { const old = (!d.register || !d.att || !d.tt) ? D() : null; if (old && !d.register && old.register) d.register = old.register; if (old && !d.att && old.att) d.att = old.att; if (old && !d.tt && old.tt) d.tt = old.tt;   // the student register lives beside the institution record
   LS.set(instKey(S.emis), d); };
 /* v4N.1: the first download of an institution waits up to 60 s (a refresh, 45 s since v4N.8), tries once more by itself, and shows the real reason if it fails */
-async function refreshInst(silent, again) {
+async function refreshInst(silent, again, force) {
   if (!S.emis || !navigator.onLine) return;
   const first = !D(), emis = S.emis;
   if (!first) { if (S.instBusy === emis) return; S.instBusy = emis; setTimeout(() => { if (S.instBusy === emis) S.instBusy = ''; }, 50000); }   // v4N.5.2; v4N.8: held while the request can still be answered (45 s), so a second one is never sent beside it
   if (first) { if (S.instFetch === emis) return; S.instFetch = emis; S.instErr = ''; S.instLoading = true; if (S.view === 'home' && $('#instmsg')) $('#instmsg').outerHTML = instMsg(); }   // one first download at a time
   let why = '';
   try {
-    const j = await api('getInstitution', { emis }, first ? 60000 : 45000, first ? { now: 1 } : null);   // v4N.8b: a first download is never held
+    const j = await api('getInstitution', { emis }, first ? 60000 : 45000, first || force ? { now: 1 } : null);   // v4N.8b: a first download is never held
     if (j.ok) {
       // keep local entries that are still in the outbox on top of server data
       if (S.emis === emis) { saveD(j); LS.set('inst_at_' + emis, Date.now()); S.instErr = ''; S.instLoading = false; if (first || !silent || ['staff', 'enrol', 'fees', 'posts', 'home'].includes(S.view)) render(); }
@@ -1573,7 +1585,7 @@ V.settings = () => {
   <p class="muted">Keep the PIN with the head. On handing over charge, the new head should change it.</p></div>
   <div class="card"><h2>This phone</h2><p class="muted">Signed in as ${esc(S.user.code)} (${esc(S.user.role)}). Waiting to send: ${outbox().length}.</p>
   <label>Person entering data on this phone</label><input id="op" value="${esc(S.operator)}"><button class="btn alt" onclick="if($('#op').value.trim().length>2){S.operator=$('#op').value.trim();LS.set('operator',S.operator);toast('Saved')}">Save name</button>
-  <button class="btn alt" onclick="HOLD.ok();sync();refreshInst();refreshBoot(true);if(typeof HOME!=='undefined')HOME.loadWatch(true);toast('Refreshing')">Refresh now</button>
+  <button class="btn alt" onclick="WARM.now()">Refresh now</button>
   <button class="btn warn" onclick="signOut()">Sign out</button><p class="muted">Signing out removes this login's data from this device.</p>
   <button class="btn alt" onclick="go('about')">About this app</button></div>
   <div class="card"><h2>Offline copies</h2><p class="muted" id="stu">Checking space…</p>
@@ -1858,6 +1870,7 @@ const DIST = (() => {
       feesSession: mine('FeeCollection').filter(r => r.fee_head === 'annual_fund' && r.month >= sess), results: res,
       transfersOut: objs('Transfers').filter(r => r.from_emis === E).slice(-30), transfersIn: objs('Transfers').filter(r => r.to_emis === E).slice(-30),
       departures: mine('Departures').slice(-30), facilities: mine('Facilities')[0] || null, returned,
+      corrections: mine('Corrections').slice(-20), family: mine('Family'), staffCards: mine('StaffCards'),   // v4O.3
       offline: true, district: true, generated: gen()
     };
   }
@@ -1867,7 +1880,7 @@ const DIST = (() => {
     return { at: meta.at, when: gen(), institutions: n('Institutions'), staff: objs('Employees').filter(e => e.record_state !== 'Left').length, rows: (meta.all || []).reduce((a, T) => a + n(T), 0), lastChanges: meta.lastChanges };
   }
   async function wipe() { mem = {}; meta = null; cache = {}; try { if (db) { db.close(); db = null; } indexedDB.deleteDatabase('sds-dist'); } catch (e) { } }
-  return { load, sync, has, scope, institution, info, wipe, at: () => (meta && meta.at) || 0, busy: () => busy };
+  return { load, sync, has, scope, institution, info, wipe, at: () => (meta && meta.at) || 0, busy: () => busy, institutionStamp: () => gen() };
 })();
 /** the district-copy line in Settings, kept current while a download runs */
 function showDist() { const el = $('#distst'); if (el) el.innerHTML = distStatus(); }
@@ -1877,14 +1890,25 @@ function distStatus() {
     + (S.distMsg ? `<br><b>${esc(S.distMsg)}</b>` : '');
 }
 // officers: keep the offline copy fresh; when offline and an institution is not cached, use it
+/* v4O.3: the DEO office's district copy is used ONLINE too. Opening a school never opened on this device used to show
+   "Downloading this institution's data…" and wait for the server (up to two minutes at busy hours), although the district copy
+   on the device already held that school's staff, posts, enrolment, fees, results, transfers and building profile. Now the
+   school opens at once from the district copy, and the server's fuller record (with the "details missing" lists) replaces it
+   quietly in the background, like any other update. Offline, as before, the district copy is used when it is newer. */
 (function () {
   const origRefresh = refreshInst;
-  window.refreshInst = async function (silent, again) {
-    if (S.emis && !navigator.onLine && role() !== 'SCHOOL') {   // v4N.4: offline, the district copy is used when it is newer than the institution's own copy
-      await DIST.load(); const newer = DIST.has() && (!D() || D().district || DIST.at() > LS.get('inst_at_' + S.emis, 0));
-      if (!D() || newer) { const d = await SCOPE.institution(S.emis); if (d) { saveD(d); render(); } }
-      return; }
-    return origRefresh(silent, again);
+  window.refreshInst = async function (silent, again, force) {
+    if (S.emis && role() !== 'SCHOOL' && role() !== 'VERIFIER') {
+      await DIST.load();
+      if (DIST.has()) {
+        const own = D(), newer = DIST.at() > LS.get('inst_at_' + S.emis, 0);
+        if (!own || (own.district && own.generated !== DIST.institutionStamp()) || (!navigator.onLine && newer && !own.district)) {
+          const d = DIST.institution(S.emis); if (d) { saveD(d); render(); }
+        }
+      } else if (!navigator.onLine && !D()) { const d = await SCOPE.institution(S.emis); if (d) { saveD(d); render(); } }
+      if (!navigator.onLine) return;
+    }
+    return origRefresh(silent, again, force);
   };
 })();
 if (S.token) setTimeout(() => SCOPE.refresh(false), 4000);
@@ -1961,7 +1985,7 @@ async function ensureInst(emis) {
   if (D()) { refreshInst(true); return true; }
   await DIST.load(); if (DIST.has()) { const d = DIST.institution(emis); if (d) { saveD(d); if (navigator.onLine) refreshInst(true); return true; } }   // v4N.4
   toast('Opening…');
-  if (navigator.onLine) { try { const j = await api('getInstitution', { emis }); if (j.ok) { saveD(j); return true; } } catch (e) { } }
+  if (navigator.onLine) { try { const j = await api('getInstitution', { emis }, 60000, { now: 1 }); if (j.ok) { saveD(j); LS.set('inst_at_' + emis, Date.now()); return true; } } catch (e) { } }   // v4O.2: a first download is never held
   const d = await SCOPE.institution(emis); if (d) { saveD(d); return true; }
   toast('This institution is not available offline yet'); return false;
 }
@@ -2207,4 +2231,34 @@ BIND.logins = async () => {
 };
 
 /* ---------------- start ---------------- */
-STORE.init().then(() => { STORE.session(); render(); if (S.token) { refreshBoot(); refreshInst(true); soonSync(2000 + Math.floor(Math.random() * 13000)); } });   // v4N.3: sending starts 2–15 s after opening
+/* v4O.2: opening the app. 17 Dec Log: between 8:27 and 8:35, 60 of 66 phones opened the app and each sent its downloads together
+   (institution, Today/This week, figures, sign-in list), so the server got some 200 heavy requests in eight minutes.
+   Now a phone that already has copies shows them at once and, on the first opening of the day, waits a random 0–4 minutes
+   (kept in storage, so reopening does not start a new wait). Then it asks one at a time: institution (only if older than
+   10 min), Today/This week, figures, then the sign-in list (only if older than 30 min). A first download with no copy on the phone,
+   sending entries, signing in and Refresh now are never delayed. */
+const WARM = {
+  start() {
+    if (!S.token) return;
+    if (!S.emis || !D()) { refreshBoot(); refreshInst(true); return; }
+    const day = today(), who = (S.user && S.user.code) || '', w = LS.get('net_warm', {});
+    let at = w.at;
+    if (w.day !== day || w.who !== who) { at = Date.now() + Math.floor(Math.random() * 240e3); LS.set('net_warm', { day, who, at }); }
+    if (at > Date.now()) { S.warmUntil = at; if (S.view === 'home') render(); setTimeout(() => WARM.run(), at - Date.now()); }
+    else WARM.run();
+  },
+  async run(force) {
+    if (S.warming) return; S.warmUntil = 0; S.warming = true; S.dashTry = {}; S.tryAt = {};
+    try {
+      if (S.emis && (force || Date.now() - LS.get('inst_at_' + S.emis, 0) > 10 * 60e3)) await refreshInst(true, false, force);
+      if (typeof HOME !== 'undefined') await HOME.warm(force);
+      await refreshBoot(force);
+      // v4O.3: a DEO office device fetches the district copy by itself the first time (afterwards only changes, every 30 min)
+      if (DEO_ROLE() && navigator.onLine) { await DIST.load(); if (!DIST.has() && !DIST.busy()) DIST.sync(true); }
+    } catch (e) { }
+    finally { S.warming = false; if (S.view === 'home') render(); }
+  },
+  /** Settings › Refresh now: everything asked again at once, the waits cleared */
+  now() { HOLD.ok(); ASKED.clearAll(); S.warmUntil = 0; LS.set('net_warm', Object.assign(LS.get('net_warm', {}), { at: 0 })); sync(); toast('Refreshing'); WARM.run(true); }
+};
+STORE.init().then(() => { STORE.session(); render(); if (S.token) { WARM.start(); soonSync(2000 + Math.floor(Math.random() * 13000)); } });   // v4N.3: sending starts 2–15 s after opening

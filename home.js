@@ -173,7 +173,9 @@ const HOME = (() => {
   function view() {
     const i = inst(), d = D(), w0 = W(), w = w0 && w0.today && w0.children ? w0 : null, ds = DS();
     if (!d) return `${errorsCard()}${instMsg()}`;
-    return `${errorsCard()}<div class="home">${header(i, w)}<div class="hcols"><div>${todayBand(i, w)}${week(i, w, ds)}</div><div>${tiles(i, w, ds)}</div></div>${glance(i, ds)}</div>${DASH.credit()}`;
+    const at = LS.get('inst_at_' + S.emis, 0), waiting = S.warming || Date.now() < (S.warmUntil || 0);
+    const note = waiting ? `<p class="hwarm" role="status">Showing the copy saved on this phone${at ? ' (' + esc(new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + ')' : ''}. Updating shortly; no need to reopen the app.</p>` : '';
+    return `${errorsCard()}${note}<div class="home">${header(i, w)}<div class="hcols"><div>${todayBand(i, w)}${week(i, w, ds)}</div><div>${tiles(i, w, ds)}</div></div>${glance(i, ds)}</div>${DASH.credit()}`;
   }
   function repaint() { if (S.view !== 'home') return; const a = $('#app'); if (!a || !a.querySelector('.home')) return; const y = window.scrollY; render(); window.scrollTo(0, y); }
 
@@ -191,12 +193,19 @@ const HOME = (() => {
       catch (e) { /* the copy on the phone stays */ }
     });
   }
+  /** v4O.2: called by WARM after the institution: Today/This week, then the figures, one after the other */
+  async function warm(force) {
+    if (!S.emis || role() === 'VERIFIER' || inst().level === 'Office') return;
+    await loadWatch(!!force);
+    await DASH.load(dsd => { if (S.view === 'home') { const prev = JSON.stringify(DS()); if (JSON.stringify(dsd) !== prev) repaint(); } }, role() !== 'SCHOOL' ? S.emis : '', !!force);
+  }
   function bind() {
+    if ($('#schpend')) SCHPEND.show();
+    if (S.warming || Date.now() < (S.warmUntil || 0)) return;   // v4O.2: the opening update (WARM) fetches these one at a time
     DASH.load(dsd => { if (S.view === 'home') { const prev = JSON.stringify(DS()); if (JSON.stringify(dsd) !== prev) repaint(); } }, role() !== 'SCHOOL' ? S.emis : '');
     loadWatch(false);
-    if ($('#schpend')) SCHPEND.show();
   }
-  return { view, bind, loadWatch, todayFig, W, more(k) { const el = $('#hm' + k); if (el) { el.hidden = !el.hidden; const li = el.previousElementSibling; if (li) li.setAttribute('aria-expanded', String(!el.hidden)); } } };
+  return { view, bind, warm, loadWatch, todayFig, W, more(k) { const el = $('#hm' + k); if (el) { el.hidden = !el.hidden; const li = el.previousElementSibling; if (li) li.setAttribute('aria-expanded', String(!el.hidden)); } } };
 })();
 
 V.home = () => HOME.view();
