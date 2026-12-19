@@ -86,7 +86,7 @@ BIND.challan = () => {
     const rec = { no, emis: S.emis, months: c.months.join(' '), heads: usedHeads.join(' '), total: c.tot, detail: c.per, status: 'Printed', made_on: now_(), _pending: 1,
       bands: c.months.length === 1 ? CH.band(d, c.months[0]) : null };
     ['tuition', 'admission', 'annual_fund'].forEach(h => { rec[h] = c.months.reduce((s, m) => s + (c.per[m][h] || 0), 0); });
-    queue('saveChallan', { challan: { no, emis: S.emis, months: c.months, heads: usedHeads, amounts: c.per, total: c.tot, device_time: ATTC ? ATTC.now() : now_() } }, 'Challan ' + no);
+    if (!(await queue('saveChallan', { challan: { no, emis: S.emis, months: c.months, heads: usedHeads, amounts: c.per, total: c.tot, device_time: ATTC ? ATTC.now() : now_() } }, 'Challan ' + no))) return;
     d.challans = (d.challans || []).concat([rec]); saveD(d);
     await CHA.print(no); back();
   };
@@ -104,10 +104,10 @@ V.chdep = arg => {
 };
 BIND.chdep = arg => {
   const f = $('#chdf'); if (!f) return;
-  f.onsubmit = e => { e.preventDefault(); const o = formData(f);
+  f.onsubmit = async e => { e.preventDefault(); const o = formData(f);
     if (!o.bank || !o.txn_no || !o.deposit_date) return toast('Bank, transaction number and date are required');
     if (o.deposit_date > today()) return toast('The date cannot be in the future');
-    queue('depositChallan', Object.assign({ no: arg.no }, o), 'Deposit of challan ' + arg.no);
+    if (!(await queue('depositChallan', Object.assign({ no: arg.no }, o), 'Deposit of challan ' + arg.no))) return;
     const d = D(); const c = d.challans.find(x => x.no === arg.no); Object.assign(c, o, { status: 'Deposited' });
     d.deposits = (d.deposits || []).concat(String(c.months).split(' ').map(m => ({ month: m, account: 'Govt A/C 101 (tuition, admission, annual fund)', challan_no: c.no, challan_date: o.deposit_date, amount: Object.values((c.detail || {})[m] || {}).reduce((s, v) => s + Number(v || 0), 0), status: 'Not sent yet' })));
     saveD(d); toast('Deposit recorded'); back(); };

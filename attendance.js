@@ -138,7 +138,7 @@ BIND.tatt = arg => {
   };
   $('#allin').onclick = () => { const t = ATTC.hhmm(); Object.values(st).forEach(s => { if (!s.status) { s.status = 'Present'; s.arrival = t; } }); draw(); };
   $('#allout').onclick = () => { const t = ATTC.hhmm(); Object.values(st).forEach(s => { if (s.status === 'Present' && !s.departure) s.departure = t; }); draw(); };
-  $('#tsave').onclick = () => {
+  $('#tsave').onclick = async () => {
     const rows = [], staff = ATTC.staff();
     for (const e of staff) { const s = st[e.cnic], o = saved[e.cnic] || {};
       if (!s.status) continue;
@@ -151,7 +151,7 @@ BIND.tatt = arg => {
     }
     if (!rows.length) return toast('Nothing new to save');
     const device_time = ATTC.now();
-    queue('saveTeacherAttendance', { emis: S.emis, date, device_time, rows }, 'Teacher attendance ' + dmy(date));
+    if (!(await queue('saveTeacherAttendance', { emis: S.emis, date, device_time, rows }, 'Teacher attendance ' + dmy(date)))) return;
     rows.forEach(r => { const e = staff.find(x => x.cnic === r.cnic), o = saved[r.cnic] || {};
       ATTC.put(m, 'teachers', Object.assign({}, o, r, { key: date + '|' + r.cnic, date, name: e.name, late_min: r.status === 'Present' ? String(Math.max(0, ATTC.mins(r.arrival) - ATTC.mins(tm.assembly))) : '', early_min: r.status === 'Present' && r.departure ? String(Math.max(0, ATTC.mins(tm.close) - ATTC.mins(r.departure))) : '', marked_device: o.marked_device || device_time })); });
     const unmarked = staff.filter(e => !st[e.cnic].status).length, nodep = staff.filter(e => timed(st[e.cnic]) && !st[e.cnic].departure).length;
@@ -179,9 +179,9 @@ BIND.satt = arg => {
     // one tap marks the chosen status (Absent, Leave or Half day); a second tap makes the child present again
     document.querySelectorAll('.sk').forEach(el => el.onclick = () => { const k = el.dataset.a; if (mark[k] === mode) delete mark[k]; else mark[k] = mode; draw(); });
   };
-  $('#ssv').onclick = () => {
+  $('#ssv').onclick = async () => {
     const absent = Object.keys(mark).filter(k => mark[k] === 'A'), leave = Object.keys(mark).filter(k => mark[k] === 'L'), half = Object.keys(mark).filter(k => mark[k] === 'H'), device_time = ATTC.now();
-    queue('saveStudentAttendance', { emis: S.emis, date, class: c, section: sec, absent, leave, half, device_time }, `Class ${c}${sec ? '-' + sec : ''} attendance ${dmy(date)}`);
+    if (!(await queue('saveStudentAttendance', { emis: S.emis, date, class: c, section: sec, absent, leave, half, device_time }, `Class ${c}${sec ? '-' + sec : ''} attendance ${dmy(date)}`))) return;
     ATTC.put(m, 'students', { key: date + '|' + c + '|' + sec, date, class: c, section: sec, enrolled: String(kids.length), present: String(kids.length - absent.length - leave.length - half.length / 2), absent: String(absent.length), leave: String(leave.length), half: String(half.length), absent_list: absent.join(' '), leave_list: leave.join(' '), half_list: half.join(' '), marked_device: ex.marked_device || device_time });
     toast('Saved'); back();
   };

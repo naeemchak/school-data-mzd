@@ -52,6 +52,16 @@ const HOME = (() => {
         return u ? ' · next day off ' + esc(new Date(u.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })) : ''; })()}${due && i.level !== 'Office' ? ` · <b>${esc(due.exam.replace(/^\d{4}-\d{2} /, ''))} result due ${due.n === 0 ? 'today' : due.n === 1 ? 'tomorrow' : 'in ' + due.n + ' days'}</b>` : ''}</div></header>`;
   }
 
+  /** v4Q: officers opening a school can call or message its head and app focal person straight from its home page */
+  function contact(i) {
+    if (role() === 'SCHOOL' || i.level === 'Office') return '';
+    const wa = m => { const d = String(m || '').replace(/\D/g, ''); return /^0\d{10}$/.test(d) ? '92' + d.slice(1) : /^92\d{10}$/.test(d) ? d : ''; };
+    const row = (who, name, des, mob) => { const d = String(mob || '').replace(/\D/g, ''), w = wa(mob);
+      return `<div class="hct"><div class="grow"><b>${esc(name ? nameCase(name) : 'Name not entered')}</b><div class="sub">${esc(who)}${des ? ' · ' + esc(des) : ''}${d ? ' · ' + esc(mob) : ' · no mobile recorded'}</div></div>
+        ${d ? `<a class="btn" href="tel:${esc(d)}" aria-label="Call ${esc(name || who)}">Call</a>${w ? `<a class="btn alt" href="https://wa.me/${w}" target="_blank" rel="noopener" aria-label="WhatsApp ${esc(name || who)}">WhatsApp</a>` : ''}` : ''}</div>`; };
+    const same = i.focal_mobile && String(i.focal_mobile).replace(/\D/g, '') === String(i.head_mobile || '').replace(/\D/g, '');
+    return `<div class="hcontact" aria-label="Contact the school">${row('Head', i.head_name, '', i.head_mobile)}${i.focal_name || i.focal_mobile ? (same ? '' : row('App focal person', i.focal_name, i.focal_designation, i.focal_mobile)) : ''}</div>`;
+  }
   /** today's figures: the server's, or the phone's own marking when it is ahead (marked offline, not yet sent) */
   function todayFig(w) {
     const t = today(), d = D(), T = Object.assign({ date: t, staff: 0, marked: 0, present: 0, absent: 0, leave: 0, late: 0, classes: 0, classesMarked: 0, studentsPct: null, cover: [] },
@@ -176,7 +186,7 @@ const HOME = (() => {
     if (!d) return `${errorsCard()}${instMsg()}`;
     const at = LS.get('inst_at_' + S.emis, 0), waiting = S.warming || Date.now() < (S.warmUntil || 0);
     const note = waiting ? `<p class="hwarm" role="status">Showing the copy saved on this phone${at ? ' (' + esc(new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + ')' : ''}. Updating shortly; no need to reopen the app.</p>` : '';
-    return `${errorsCard()}${note}<div class="home">${header(i, w)}<div class="hcols"><div>${todayBand(i, w)}${week(i, w, ds)}</div><div>${tiles(i, w, ds)}</div></div>${glance(i, ds)}</div>${DASH.credit()}`;
+    return `${errorsCard()}${note}<div class="home">${header(i, w)}${contact(i)}<div class="hcols"><div>${todayBand(i, w)}${week(i, w, ds)}</div><div>${tiles(i, w, ds)}</div></div>${glance(i, ds)}</div>${DASH.credit()}`;
   }
   function repaint() { if (S.view !== 'home') return; const a = $('#app'); if (!a || !a.querySelector('.home')) return; const y = window.scrollY; render(); window.scrollTo(0, y); }
 

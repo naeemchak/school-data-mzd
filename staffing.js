@@ -89,13 +89,13 @@ BIND.ct = arg => {
   const f = $('#ctf'), q = n => f.querySelector(`[name="${n}"]`);
   $('#ksel').querySelectorAll('button').forEach(b => b.onclick = () => { q('kind').value = b.dataset.v; $('#ksel').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('#ksel').classList.remove('need');
     $('#ctjob').hidden = b.dataset.v === 'Community Teacher'; $('#ctsub').hidden = b.dataset.v === 'Contingent paid'; });
-  f.onsubmit = e => { e.preventDefault(); const t = formData(f); t.id = arg.id || '';
+  f.onsubmit = async e => { e.preventDefault(); const t = formData(f); t.id = arg.id || '';
     if (!t.kind) { $('#ksel').classList.add('need'); return toast('Choose the type'); }
     if (t.kind === 'Community Teacher') t.job = 'Teacher'; else if (!t.job) return toast('Write the job, e.g. Naib Qasid');
     if (t.kind === 'Contingent paid') t.subject = '';
     if (!t.name || !t.father_name || !t.from_date) return toast("Name, father's name and the date are required");
     if (t.honorarium && !/^\d{1,7}$/.test(t.honorarium)) return toast('Monthly wage in rupees, digits only');
-    queue('saveCommunityTeacher', { emis: S.emis, teacher: t }, t.kind + ': ' + t.name);
+    if (!(await queue('saveCommunityTeacher', { emis: S.emis, teacher: t }, t.kind + ': ' + t.name))) return;
     const d = D(); d.community = d.community || []; const i = d.community.findIndex(x => x.id === arg.id);
     const row = Object.assign({ id: arg.id || 'tmp' + Date.now(), status: 'Submitted', state: 'Serving' }, t, { name: t.name.toUpperCase(), father_name: t.father_name.toUpperCase() });
     if (i >= 0) d.community[i] = row; else d.community.push(row); saveD(d); toast('Saved'); back(); };
@@ -133,11 +133,11 @@ V.smcm = arg => { const d = D(), m = ((d.smc || {}).members || []).find(x => x.i
 BIND.smcm = arg => {
   const put = (m, remove) => { const d = D(); d.smc = d.smc || { members: [], meetings: [] }; const i = d.smc.members.findIndex(x => x.id === m.id);
     if (remove) { if (i >= 0) d.smc.members[i].state = 'Former'; } else if (i >= 0) d.smc.members[i] = Object.assign(d.smc.members[i], m); else d.smc.members.push(Object.assign({ state: 'Serving' }, m)); saveD(d); };
-  $('#smf').onsubmit = e => { e.preventDefault(); const m = formData($('#smf')); m.id = arg.id || 'tmp' + Date.now();
+  $('#smf').onsubmit = async e => { e.preventDefault(); const m = formData($('#smf')); m.id = arg.id || 'tmp' + Date.now();
     if (!m.name || !m.category) return toast('Name and category are required');
     const d = D(); if (m.role === 'Chairperson' && ((d.smc || {}).members || []).some(x => x.role === 'Chairperson' && x.state !== 'Former' && x.id !== m.id)) return toast('The committee already has a Chairperson. Mark the present one as no longer a member first.');
-    queue('saveSMCMember', { emis: S.emis, member: Object.assign({}, m, { id: arg.id || '' }) }, 'SMC member: ' + m.name); put(m); toast('Saved'); back(); };
-  const x = $('#smx'); if (x) x.onclick = () => { queue('saveSMCMember', { emis: S.emis, member: { id: arg.id }, remove: 1 }, 'SMC member removed'); put({ id: arg.id }, true); back(); };
+    if (!(await queue('saveSMCMember', { emis: S.emis, member: Object.assign({}, m, { id: arg.id || '' }) }, 'SMC member: ' + m.name))) return; put(m); toast('Saved'); back(); };
+  const x = $('#smx'); if (x) x.onclick = async () => { if (!(await queue('saveSMCMember', { emis: S.emis, member: { id: arg.id }, remove: 1 }, 'SMC member removed'))) return; put({ id: arg.id }, true); back(); };
 };
 V.smcmeet = arg => { const d = D(), m = ((d.smc || {}).meetings || []).find(x => x.id === arg.id) || { date: today() };
   return `<form id="mmf" class="card"><h2>${arg.id ? 'Meeting of ' + esc(dmy(m.date)) : 'Record a meeting'}</h2>
@@ -147,7 +147,7 @@ V.smcmeet = arg => { const d = D(), m = ((d.smc || {}).meetings || []).find(x =>
     <label>Decisions *</label><textarea name="decisions" rows="5">${esc(m.decisions || '')}</textarea>
     <label>Next meeting</label><input type="date" name="next_date" value="${esc(m.next_date || '')}">
     <div class="decide"><button class="btn">Save</button></div></form>`; };
-BIND.smcmeet = arg => { $('#mmf').onsubmit = e => { e.preventDefault(); const m = formData($('#mmf')); if (!m.date || !m.decisions) return toast('Date and decisions are required');
-  queue('saveSMCMeeting', { emis: S.emis, meeting: Object.assign({}, m, { id: arg.id || '' }) }, 'SMC meeting ' + dmy(m.date));
+BIND.smcmeet = arg => { $('#mmf').onsubmit = async e => { e.preventDefault(); const m = formData($('#mmf')); if (!m.date || !m.decisions) return toast('Date and decisions are required');
+  if (!(await queue('saveSMCMeeting', { emis: S.emis, meeting: Object.assign({}, m, { id: arg.id || '' }) }, 'SMC meeting ' + dmy(m.date)))) return;
   const d = D(); d.smc = d.smc || { members: [], meetings: [] }; const i = d.smc.meetings.findIndex(x => x.id === arg.id); const row = Object.assign({ id: arg.id || 'tmp' + Date.now() }, m);
   if (i >= 0) d.smc.meetings[i] = row; else d.smc.meetings.unshift(row); saveD(d); toast('Saved'); back(); }; };

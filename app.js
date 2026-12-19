@@ -199,20 +199,28 @@ async function api(action, payload, ms, opt) {
   return j;
 }
 const outbox = () => LS.get('outbox', []).concat((S.unsaved || []).filter(u => !LS.get('outbox', []).some(o => o.client_id === u.client_id)));
-function queue(action, payload, label) {
-  if (role() === 'VIEWER' && action !== 'changePin') { toast('View-only access: nothing can be changed from this login'); return; }
-  if (role() === 'VERIFIER' && !['changePin', 'verifySubstantive'].includes(action)) { toast('A verifier login can only verify staff records against the service book'); return; }
+/* v4Q: a data entry is shown on a review sheet (entry.js, REVIEW) before it is kept for sending; the caller waits:
+   "if (!(await queue(...))) return;". Other actions (decisions, follow-ups, calendar) are kept at once, as before. */
+function queue(action, payload, label, opt) {
+  if (role() === 'VIEWER' && action !== 'changePin') { toast('View-only access: nothing can be changed from this login'); return false; }
+  if (role() === 'VERIFIER' && !['changePin', 'verifySubstantive'].includes(action)) { toast('A verifier login can only verify staff records against the service book'); return false; }
+  if (typeof REVIEW !== 'undefined' && REVIEW.wants(action) && !(opt && opt.reviewed)) return REVIEW.ask(action, payload, label).then(ok => ok ? keepEntry(action, payload, label) : false);
+  return keepEntry(action, payload, label);
+}
+function keepEntry(action, payload, label) {
   const item = { client_id: uid(), action, payload, label, ts: new Date().toISOString() };
   const ob = outbox(); ob.push(item);
   if (!LS.set('outbox', ob)) {   // could not be kept on the phone: send it now if online, and say so plainly
-    if (navigator.onLine) { S.unsaved = (S.unsaved || []).concat(item); toast('Sending now (could not be kept on the phone). Keep the app open until it shows "Up to date".'); sync(); }
+    if (navigator.onLine) { S.unsaved = (S.unsaved || []).concat(item); toast('Sending now (could not be kept on the phone). Keep the app open until it shows "Up to date".'); sync(); return true; }
     else alert('NOT SAVED: the app\'s offline space is full and there is no internet. Go to Settings → Clear offline copies, then enter it again.');
-    return; }
+    return false; }
   toast(navigator.onLine ? 'Saved. Sending…' : 'Saved on phone. Will be sent when internet is available.');
   showSync(); soonSync();
+  return true;
 }
 let syncing = false;
 const SYNC_FIRST = { saveTeacherAttendance: 1, saveStudentAttendance: 1, markClosed: 1 };
+const QUIET_SENT = { saveFollowUp: 1 };   // v4Q: no 'Sent' toast for these small notes (still listed under Sent entries)
 /* v4N.3: entries that change only the school's own register, attendance or marks do not need the institution's data downloaded again */
 const QUIET = { saveTeacherAttendance: 1, saveStudentAttendance: 1, markClosed: 1, saveMarks: 1, saveResultDecisions: 1, saveStudent: 1, importStudents: 1, withdrawStudent: 1, promoteStudents: 1, changeAdmNo: 1, removeStudent: 1, saveTimetable: 1, issueSlc: 1, saveRegisters: 1 };
 const REG_ACTIONS = { saveStudent: 1, importStudents: 1, withdrawStudent: 1, promoteStudents: 1, changeAdmNo: 1, removeStudent: 1, issueSlc: 1, saveRegisters: 1 };
@@ -239,6 +247,7 @@ async function sync() {
       done[x.client_id] = 1;
       const it = ob.find(o => o.client_id === x.client_id);
       if (!x.ok) errs.push({ label: it ? it.label : '', error: x.error, ts: new Date().toISOString() });
+      if (x.ok && it && typeof SENT !== 'undefined') SENT.record(it, x);   // v4Q: sent confirmation
       if (it && it.action === 'saveTimetable' && it.payload && it.payload.emis === S.emis) { const d = D();   // v4M.1: a refused timetable stays on the phone, marked not saved, with the reason
         if (d && d.tt) { if (x.ok) d.tt._err = ''; else { d.tt._err = x.error; d.tt._dirty = true; } d.tt._edit = (d.tt._edit || 0) + 1; saveD(d); if (S.view === 'timetable' && BIND.timetable) render(); } }
     });
@@ -249,6 +258,7 @@ async function sync() {
     LS.set('errors', errs.slice(-50));
     if (j.results.some(x => !x.ok && !(x.busy || /lock timeout|server busy|too many simultaneous/i.test(x.error || '')))) toast('Some entries were not accepted. See Home.');
     else if (busy) toast('Server busy: ' + busy + ' entr' + (busy > 1 ? 'ies are' : 'y is') + ' safe on this phone and will be sent automatically. Do not enter again.');
+    else { const okd = send.filter(o => done[o.client_id] && !QUIET_SENT[o.action]); if (okd.length) toast('Sent ✓ ' + (okd.length === 1 ? (okd[0].label || 'Entry') : okd.length + ' entries') + ': received by the server at ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })); }   // v4Q
     syncing = false;
     if (outbox().length && !busy) return sync();
     if (busy) setTimeout(sync, 20000 + Math.floor(Math.random() * 40000));   // v4N: busy: try again in 20–60 s (phones spread out, not all at once)
@@ -263,7 +273,9 @@ async function sync() {
 function showSync() {
   const n = outbox().length, el = $('#sync');
   el.textContent = !S.token ? '' : n ? (navigator.onLine ? (syncing ? 'Sending ' + n + '…' : S.busy ? 'Server busy · ' + n + ' safe on phone' : n + ' waiting to send') : n + ' safe on phone · offline') : navigator.onLine ? '✓ Up to date' : 'Offline';
-  el.title = n ? n + ' entries are kept on this phone and will be sent automatically. Do not enter them again.' : '';
+  const ls = typeof SENT !== 'undefined' ? SENT.last() : null;
+  el.title = n ? n + ' entries are kept on this phone and will be sent automatically. Do not enter them again.' : ls ? 'Last entry received by the server at ' + SENT.hm(ls.sent) + '. Tap to see sent entries.' : '';
+  if (!el.onclick) { el.onclick = () => { if (S.token) go('sent'); }; el.setAttribute('role', 'button'); el.tabIndex = 0; }   // v4Q: tap the label to see what was sent
 }
 window.addEventListener('online', () => SCOPE.refresh(false));
 window.addEventListener('online', () => { showSync(); S.holdUntil = 0; soonSync(Math.floor(Math.random() * 20000)); });   // v4N.3: phones coming back online do not all send at the same second
@@ -381,7 +393,7 @@ const BIND = {};
    Officers: every institution screen except lists, approvals, reports and printing.
    Schools: records only (staff record, student record, building profile, SMC member and meeting records); daily work stays open. */
 const LOCK = {
-  OFFICER_FREE: ['slcp', 'home', 'calendar', 'figures', 'look', 'late', 'cover', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms', 'ecards', 'scards', 'ephotos'],
+  OFFICER_FREE: ['slcp', 'home', 'calendar', 'sent', 'figures', 'look', 'late', 'cover', 'institutions', 'search', 'approvals', 'review', 'reports', 'report', 'settings', 'about', 'logins', 'impl', 'cert', 'sreg', 'sprint', 'ttprint', 'attmonth', 'missing', 'storage', 'agforms', 'ecards', 'scards', 'ephotos'],
   SCHOOL_RECORDS: ['emp', 'student', 'building', 'smcm', 'smcmeet'],
   VIEW_IDS: ['stq', 'sq', 'rq', 'if', 'pf', 'fm', 'nm', 'rx', 'rc', 'rg', 'mx', 'mc', 'ms', 'mg', 'pps', 'amm', 'asc', 'tcs', 'tre', 'chq', 'ihq', 'ilv', 'srf', 'srt', 'ad'],
   VIEW_WORDS: /^(\s*(print|pdf|make pdf|download|csv|refresh|open|view|show|back|today|yesterday|close|cancel|result cards?|award list|exam papers|service statement|ag forms?|monthly register|see|more|less|next|previous|details)\b)/i,
@@ -935,7 +947,7 @@ const FAM = {
     toast('Reported lost. Ask the DEO office for a replacement card.'); render();
   },
   add() { const n = document.querySelectorAll('.famr:not(.famem)').length; if (n >= 15) return; $('#famrows').insertAdjacentHTML('beforeend', `<div class="row famr"><div><select name="rel${n}">${opts(FAM_REL, '', true)}</select></div><div><input name="nm${n}" placeholder="Name"></div><div><input name="id${n}" placeholder="CNIC / B-form No." inputmode="numeric"></div><div><input type="date" name="db${n}"></div></div>`); },
-  save(cnic) {
+  async save(cnic) {
     const members = Array.from(document.querySelectorAll('.famr:not(.famem)')).map(r => ({ relation: r.querySelector('select').value, name: r.querySelectorAll('input')[0].value.trim(), id_no: r.querySelectorAll('input')[1].value.trim(), dob: r.querySelectorAll('input')[2].value }))
       .filter(m => m.name || m.relation);
     if (members.some(m => !m.relation || !m.name)) return toast('Give the relation and name of each member');
@@ -943,7 +955,7 @@ const FAM = {
     const emergency = { name: ($('#emnm') || {}).value || '', relation: ($('#emrel') || {}).value || '', mobile: (($('#emmob') || {}).value || '').replace(/\D/g, '') };
     if (emergency.mobile && !/^0\d{10}$/.test(emergency.mobile)) return toast('Emergency contact mobile: 11 digits starting with 0');
     if (emergency.mobile && !emergency.name.trim()) return toast('Give the name of the emergency contact');
-    queue('saveFamily', { emis: S.emis, cnic, members, emergency }, 'Family details: ' + members.length + ' member(s)');
+    if (!(await queue('saveFamily', { emis: S.emis, cnic, members, emergency }, 'Family details: ' + members.length + ' member(s)'))) return;
     const d = D(); if (d) { const emp = (d.employees || []).find(x => x.cnic === cnic); if (emp) emp.emergency_contact = emergency.mobile ? [emergency.name.trim(), emergency.relation.trim(), emergency.mobile].join('|') : '';
       const st = role() === 'SCHOOL' ? 'Pending' : 'Verified'; d.family = (d.family || []).filter(m => m.cnic !== cnic).concat(members.map(m => Object.assign({ cnic, status: st }, m))); saveD(d); }
     toast('Family details saved' + (role() === 'SCHOOL' ? ': the officer verifies them' : '')); render();
@@ -1106,7 +1118,7 @@ BIND.emp = async arg => {
       }
     } catch (e) { }
   }
-  $('#es').onclick = () => {
+  $('#es').onclick = async () => {
     const d = D(), f = formData($('#ef'));
     f.cnic = f.cnic.replace(/\D/g, '');
     if (f.cnic.length !== 13) return toast('CNIC must have 13 digits');
@@ -1152,7 +1164,7 @@ BIND.emp = async arg => {
       posts.push({ station: S.emis, station_name: inst().name, designation: f.designation, from_date: f.joined_on, to_date: '', order_no: joinOrder });   // keeps the order No. of the present posting
       payload.postings = posts;
     }
-    queue('saveEmployee', payload, 'Employee: ' + f.name);
+    if (!(await queue('saveEmployee', payload, 'Employee: ' + f.name))) return;
     // show at once in the list
     const ex = d.employees.findIndex(x => x.cnic === f.cnic);
     if (ex >= 0) d.employees[ex] = Object.assign(d.employees[ex], f); else d.employees.push(Object.assign({ verified: 'Pending' }, f));
@@ -1270,13 +1282,13 @@ BIND.enrol = () => {
       `<tr><td colspan="6" class="muted">1989 refugees are exempt from tuition, admission fee and annual fund. ` + `</td></tr><tr><td colspan="6" class="muted">${st ? 'Status: ' + esc(st) : prefilled ? 'Not yet entered for this month' : ''}</td></tr>`;
   };
   $('#nm').onchange = draw; draw();
-  $('#ns').onclick = () => {
+  $('#ns').onclick = async () => {
     const m = $('#nm').value, rows = cls.map(c => {
       const o = { class: c }; document.querySelectorAll(`[data-c="${c}"]`).forEach(el => { o[el.dataset.k] = Number(el.value) || 0; }); return o;
     });
     const bad = rows.find(r => r.refugees > r.boys + r.girls || r.refugee_adm > r.new_admissions || r.refugee_adm > r.refugees);
     if (bad) return toast('Class ' + bad.class + ': refugees cannot be more than the students (or new admissions)');
-    queue('saveEnrolment', { emis: S.emis, month: m, rows }, 'Enrolment ' + monthLabel(m));
+    if (!(await queue('saveEnrolment', { emis: S.emis, month: m, rows }, 'Enrolment ' + monthLabel(m)))) return;
     d.enrolment = d.enrolment.filter(r => r.month !== m).concat(rows.map(r => Object.assign({ month: m, status: 'Not sent yet' }, r)));
     saveD(d); back();
   };
@@ -1351,14 +1363,14 @@ BIND.fees = () => {
       <p class="muted">For ${monthLabel(cur)}–${monthLabel(today().slice(0, 7))}: enter once the school annual fund already collected this school year before fees were entered in the app, so the yearly check is correct.${rec ? ` Recorded in the app so far this year: Rs ${rec}.` : ''}</p>
       <div class="row"><div><label>Amount (Rs)</label><input id="foa" inputmode="numeric" value="${done ? esc(o.annual_fund) : ''}" placeholder="0"></div><div><label>Remarks</label><input id="for" value="${done ? esc(o.remark) : ''}"></div></div>
       <button class="btn alt" id="fob">${done ? 'Update opening amount' : 'Save opening amount'}</button>${done ? ` <span class="muted">Recorded by ${esc(o.entered_by)}</span>` : ''}`;
-    $('#fob').onclick = () => {
+    $('#fob').onclick = async () => {
       const v = $('#foa').value.trim(); if (v === '' || !/^\d+$/.test(v)) return toast('Enter the amount in rupees (0 if none)');
-      queue('saveFeeOpening', { emis: S.emis, session: cur, annual_fund: Number(v), remark: $('#for').value.trim() }, 'Annual fund opening ' + monthLabel(cur));
+      if (!(await queue('saveFeeOpening', { emis: S.emis, session: cur, annual_fund: Number(v), remark: $('#for').value.trim() }, 'Annual fund opening ' + monthLabel(cur)))) return;
       d.feeOpening = { session: cur, annual_fund: Number(v), remark: $('#for').value.trim(), entered_by: S.operator }; saveD(d); toast('Saved'); opening();
     };
   };
   $('#fm').onchange = draw; draw(); opening();
-  $('#fs').onclick = () => {
+  $('#fs').onclick = async () => {
     const m = $('#fm').value;
     if (HEADS.some(([h]) => $(`[data-h="${h}"]`).value.trim() === '')) return toast('Enter the amount collected under every head (0 if nothing was collected)');
     if (HEADS.some(([h]) => !/^\d+$/.test($(`[data-h="${h}"]`).value.trim()))) return toast('Amounts must be whole rupees');
@@ -1366,7 +1378,7 @@ BIND.fees = () => {
     const { ex } = expected(d, m);
     const off = rows.some(r => r.collected !== ex[r.fee_head]);
     if (off && !$('#frm').value.trim()) return toast('Collection differs from expected: please give the reason');
-    queue('saveFees', { emis: S.emis, month: m, rows, remark: $('#frm').value.trim() }, 'Fees ' + monthLabel(m));
+    if (!(await queue('saveFees', { emis: S.emis, month: m, rows, remark: $('#frm').value.trim() }, 'Fees ' + monthLabel(m)))) return;
     d.fees = d.fees.filter(r => r.month !== m).concat(rows.map(r => Object.assign({ month: m, remark: $('#frm').value.trim() }, r)));
     saveD(d); toast('Saved');
   };
@@ -1425,14 +1437,14 @@ V.deposit = () => {
   <label>Remarks</label><input name="remark"><button class="btn full" id="ps">Save challan</button></div>`;
 };
 BIND.deposit = () => {
-  $('#ps').onclick = () => {
+  $('#ps').onclick = async () => {
     const f = formData($('#pf2'));
     if (!f.challan_no || !f.challan_date || !Number(f.amount)) return toast('Challan No., date and amount are required');
     { const d0 = D(), { ex } = expected(d0, f.month), due = ex.tuition + ex.admission + ex.annual_fund, A0 = S.boot.meta.accounts[0];
       const already = d0.deposits.filter(x => x.month === f.month && x.account === A0 && x.status !== 'Cancelled').reduce((s, x) => s + Number(x.amount || 0), 0);
       if (f.account === A0 && due && already + Number(f.amount) > due && !f.remark.trim()) return toast(`Rs ${f.amount} is more than the fee due for ${monthLabel(f.month)} (Rs ${Math.max(0, due - already)} left). Write the reason in Remarks. Advance fee is not allowed.`); }
     f.emis = S.emis; f.id = uid();
-    queue('saveDeposit', { deposit: f }, 'Challan ' + f.challan_no);
+    if (!(await queue('saveDeposit', { deposit: f }, 'Challan ' + f.challan_no))) return;
     const d = D(); d.deposits.push(Object.assign({ status: 'Not sent yet' }, f)); saveD(d); back();
   };
 };
@@ -1498,7 +1510,7 @@ BIND.results = () => {
     $('#re').onchange = () => { if ($('#re').value) { extra.push([$('#re').value, g.electiveMax]); draw(); } };
   };
   $('#rc').onchange = drawGroup; $('#rx').onchange = draw; drawGroup();
-  $('#rs').onclick = () => {
+  $('#rs').onclick = async () => {
     const rows = Array.from(document.querySelectorAll('#rt [data-s]')).map(tr => {
       const o = { subject: tr.dataset.s, mode: tr.dataset.mode, max_marks: tr.dataset.m || '' };
       tr.querySelectorAll('[data-b]').forEach(el => { o[el.dataset.b] = Number(el.value) || 0; }); return o;
@@ -1511,7 +1523,7 @@ BIND.results = () => {
     if (bad.length && !confirm(`In ${bad.map(b => b.subject).join(', ')} more students are entered than in OVERALL (${total}). Save anyway?`)) return;
     const p = { emis: S.emis, exam: $('#rx').value, class: $('#rc').value, group: group(), rows };
     if (((D() || {}).results || []).some(r => r.exam === p.exam && r.class === p.class && (r.group || '') === p.group && r.status === 'From marks')) return toast('This class result is made from the marks of each student. Correct the marks instead.');
-    queue('saveResults', p, `Results ${p.exam} Class ${p.class}`);
+    if (!(await queue('saveResults', p, `Results ${p.exam} Class ${p.class}`))) return;
     const d = D(); d.results = d.results.filter(r => !(r.exam === p.exam && r.class === p.class && r.group === p.group)).concat([{ exam: p.exam, class: p.class, group: p.group, status: 'Not sent yet' }]);
     saveD(d); back();
   };
@@ -1585,7 +1597,7 @@ V.settings = () => {
   <p class="muted">Keep the PIN with the head. On handing over charge, the new head should change it.</p></div>
   <div class="card"><h2>This phone</h2><p class="muted">Signed in as ${esc(S.user.code)} (${esc(S.user.role)}). Waiting to send: ${outbox().length}.</p>
   <label>Person entering data on this phone</label><input id="op" value="${esc(S.operator)}"><button class="btn alt" onclick="if($('#op').value.trim().length>2){S.operator=$('#op').value.trim();LS.set('operator',S.operator);toast('Saved')}">Save name</button>
-  <button class="btn alt" onclick="WARM.now()">Refresh now</button>
+  <button class="btn alt" onclick="WARM.now()">Refresh now</button> <button class="btn alt" onclick="go('sent')">Sent entries</button>
   <button class="btn warn" onclick="signOut()">Sign out</button><p class="muted">Signing out removes this login's data from this device.</p>
   <button class="btn alt" onclick="go('about')">About this app</button></div>
   <div class="card"><h2>Offline copies</h2><p class="muted" id="stu">Checking space…</p>
@@ -1599,10 +1611,10 @@ BIND.settings = () => {
       + `<br>Small storage (limit about 5 MB): ${kb(sm.total)} used. Largest: ${sm.top.map(([k, n]) => esc(k) + ' ' + kb(n)).join(', ') || 'none'}.`; })();
   $('#stc').onclick = async () => { if (outbox().length) return toast('First let the waiting entries be sent (' + outbox().length + ').');
     if (!confirm('Clear the offline copies on this phone? Nothing is deleted on the server.')) return; await STORE.clearCopies(); toast('Offline copies cleared'); refreshInst(true); render(); };
-  if ($('#hs')) $('#hs').onclick = () => {
+  if ($('#hs')) $('#hs').onclick = async () => {
     const f = formData($('#hf')); Object.keys(f).forEach(k => { if (!String(f[k]).trim()) delete f[k]; }); f.emis = S.emis;
     for (const k of ['head_mobile', 'focal_mobile']) if (f[k] && !/^0\d{10}$/.test(f[k].replace(/\D/g, ''))) return toast('Mobile numbers should be 11 digits starting with 0');
-    queue('updateHead', f, 'Head and focal person');
+    if (!(await queue('updateHead', f, 'Head and focal person'))) return;
     const b = S.boot.institutions.find(x => x.emis === S.emis); if (b) Object.assign(b, f); LS.set('boot', S.boot);
     const d = D(); if (d) { Object.assign(d.inst, f); saveD(d); } toast('Saved');
   };

@@ -216,7 +216,7 @@ BIND.mksub = async arg => {
   const ins = [...$('#mkl').querySelectorAll('[data-a]')];
   ins.forEach((el, k) => { el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || $('#mksv')).focus(); } };
     el.oninput = () => { const v = el.value.trim().toUpperCase(); el.classList.toggle('bad', x.kind === 'marks' && v !== '' && v !== 'A' && !(Number(v) >= 0 && Number(v) <= x.max)); }; });
-  $('#mksv').onclick = () => {
+  $('#mksv').onclick = async () => {
     const rows = []; let bad = '';
     ins.forEach(el => { const v = el.value.trim().toUpperCase(), old = MK.val(d, c.exam, el.dataset.a, x.s);
       if (x.kind === 'marks' && v && v !== 'A' && !(Number(v) >= 0 && Number(v) <= x.max)) bad = bad || el.closest('.mkr').querySelector('b').textContent;
@@ -224,7 +224,7 @@ BIND.mksub = async arg => {
     if (bad) return toast(`${bad}: marks must be 0 to ${x.max}, or A for absent`);
     if (!rows.length) return back();
     const p = { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', subject: x.s, max: x.max, kind: x.kind, rows };
-    queue('saveMarks', p, `Marks ${x.s} · Class ${c.class}`);
+    if (!(await queue('saveMarks', p, `Marks ${x.s} · Class ${c.class}`))) return;
     rows.forEach(r => MK.put(d, c.exam, p, r.adm_no, r.v)); MK.saveData(c, d); toast('Saved'); back();
   };
 };
@@ -240,13 +240,14 @@ BIND.mkgrid = async () => {
   const ins = [...$('#mgt').querySelectorAll('input')];
   ins.forEach((el, k) => { el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || $('#mgsv')).focus(); } };
     el.oninput = () => { const x = subs[el.dataset.j], v = el.value.trim().toUpperCase(); el.classList.toggle('bad', v !== '' && (x.kind === 'grade' ? !['A', 'B', 'C', 'D'].includes(v) : v !== 'A' && !(Number(v) >= 0 && Number(v) <= x.max))); }; });
-  $('#mgsv').onclick = () => {
+  $('#mgsv').onclick = async () => {
     if ($('#mgt').querySelector('input.bad')) return toast('Correct the boxes marked in red first');
     let n = 0;
-    subs.forEach((x, j) => { const rows = ins.filter(el => Number(el.dataset.j) === j).map(el => ({ adm_no: el.dataset.a, v: el.value.trim().toUpperCase() })).filter(r => r.v !== MK.val(d, c.exam, r.adm_no, x.s));
-      if (!rows.length) return; n++;
-      const p = { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', subject: x.s, max: x.max, kind: x.kind, rows };
-      queue('saveMarks', p, `Marks ${x.s} · Class ${c.class}`); rows.forEach(r => MK.put(d, c.exam, p, r.adm_no, r.v)); });
+    // v4Q: all subjects changed on this sheet are checked together in one review, then sent one entry per subject
+    const parts = subs.map((x, j) => { const rows = ins.filter(el => Number(el.dataset.j) === j).map(el => ({ adm_no: el.dataset.a, v: el.value.trim().toUpperCase() })).filter(r => r.v !== MK.val(d, c.exam, r.adm_no, x.s));
+      return rows.length ? { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', subject: x.s, max: x.max, kind: x.kind, rows } : null; }).filter(Boolean);
+    if (parts.length && typeof REVIEW !== 'undefined' && !(await REVIEW.ask('saveMarksMany', { parts }, `Marks · Class ${c.class}`))) return;
+    parts.forEach(p => { n++; queue('saveMarks', p, `Marks ${p.subject} · Class ${c.class}`, { reviewed: true }); p.rows.forEach(r => MK.put(d, c.exam, p, r.adm_no, r.v)); });
     MK.saveData(c, d); toast(n ? `Saved ${n} subject${n > 1 ? 's' : ''}` : 'Nothing changed'); back();
   };
 };
@@ -269,8 +270,8 @@ BIND.mresult = async () => {
   $('#mrh').textContent = annual ? `Annual result: each subject is half Term-1 + half Term-2; absent in Term-2 is a fail. Promoted on trial: allowed by the head when one or ${MK.rules().trial_max_fails === 2 ? 'two' : MK.rules().trial_max_fails} subjects are failed. Attendance comes from the daily attendance where it was marked; type it where it was not.` : 'Promotion decisions are made on the Term-2 (annual) result.';
   const collect = () => [...$('#mrt').querySelectorAll('tbody tr')].map(tr => { const r = R[tr.dataset.k], o = { adm_no: r.s.adm_no }; tr.querySelectorAll('[data-f]').forEach(el => { o[el.dataset.f] = el.value.trim(); }); if (!('decision' in o)) o.decision = ''; return o; });
   const apply = rows => { rows.forEach(o => { let x = (d.decisions || []).find(z => z.adm_no === o.adm_no); if (!x) { x = { adm_no: o.adm_no }; d.decisions = (d.decisions || []).concat([x]); } Object.assign(x, o); }); MK.saveData(c, d); };
-  $('#mrsv').onclick = () => { const rows = collect(); if (rows.some(o => o.att_days && o.att_present && Number(o.att_present) > Number(o.att_days))) return toast('Days present cannot be more than school days');
-    queue('saveResultDecisions', { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', rows }, `Result decisions · Class ${c.class}`); apply(rows); toast('Saved'); $('#mrbar').hidden = true; BIND.mresult(); };
+  $('#mrsv').onclick = async () => { const rows = collect(); if (rows.some(o => o.att_days && o.att_present && Number(o.att_present) > Number(o.att_days))) return toast('Days present cannot be more than school days');
+    if (!(await queue('saveResultDecisions', { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', rows }, `Result decisions · Class ${c.class}`))) return; apply(rows); toast('Saved'); $('#mrbar').hidden = true; BIND.mresult(); };
   const fresh = () => { apply(collect()); return MK.results(c, d); };
   const showBar = () => { $('#mrbar').hidden = false; };   // v4M.9: the save bar appears once something is changed, and stays at the foot of the screen
   $('#mrt').addEventListener('input', showBar); $('#mrt').addEventListener('change', showBar);

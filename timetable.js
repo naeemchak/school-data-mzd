@@ -37,10 +37,12 @@ const TT = {
     const d = D(); if (!d) return [];
     const emp = d.employees.filter(e => e.record_state !== 'Left' && !(e.attached_to && e.attached_to !== S.emis))
       .map(e => ({ id: e.cnic, name: e.name, title: e.own_designation || e.designation, kind: e.surplus ? 'Surplus' : 'Staff' }));
-    const ct = (d.community || []).filter(c => (c.kind || 'Community Teacher') !== 'Contingent paid').map(c => ({ id: 'CT:' + c.id, name: c.name, title: (c.kind || 'Community Teacher') === 'Community Teacher' ? 'Community Teacher' : (c.job || c.kind), kind: 'Community' }));   // contingent paid staff are not given periods
+    // v4Q: every member of staff, contingent-paid staff included (DEO 19-12-2026); teaching staff first, then the others
+    const ct = (d.community || []).filter(c => c.state !== 'Left').map(c => ({ id: 'CT:' + c.id, name: c.name, title: (c.kind || 'Community Teacher') === 'Community Teacher' ? 'Community Teacher' : (c.job || c.kind), kind: (c.kind || 'Community Teacher') === 'Contingent paid' ? 'Contingent' : 'Community' }));   // contingent paid staff are not given periods
     const teach = /teacher|specialist|instructor|headmaster|principal|qari|mualim|moalim|lecturer/i;
-    return emp.filter(t => teach.test(t.title)).concat(ct, emp.filter(t => !teach.test(t.title)));
+    return emp.filter(t => teach.test(t.title)).concat(ct.filter(t => t.kind === 'Community'), emp.filter(t => !teach.test(t.title)), ct.filter(t => t.kind === 'Contingent'));
   },
+  isTeaching(t) { return /teacher|specialist|instructor|headmaster|principal|qari|mualim|moalim|lecturer/i.test(t.title) || t.kind === 'Community'; },
   tname(id) { const t = TT.teachers().find(x => x.id === id); return t ? t.name : ''; },
   /** class-sections: saved sections, then the register's, then the latest enrolment's */
   sections() {
@@ -292,7 +294,7 @@ BIND.timetable = arg => {
         const head = r.kind === 'extra' && !(rows[k - 1] && rows[k - 1].kind === 'extra') ? `<div class="msg w" style="margin-top:12px"><b>Not part of ${esc(sec.group || 'this section')}.</b> These were given before the group was changed. Remove them, unless they are really taught here. <button type="button" class="btn alt" id="txall">Remove all</button></div>` : '';
         return `${head}<div class="ttr${r.periods < r.scheme ? ' short' : ''}" data-k="${k}"><div class="ttsub"><b>${esc(SCHEME.label(r.subject))}</b>${r.kind === 'extra' ? ` <button type="button" class="btn alt txr" data-s="${esc(r.subject)}">Remove</button>` : ''}<span>${r.side ? esc(r.side) + ' · ' : ''}scheme ${r.scheme || '–'}${r.kind === 'grade' ? ' · graded' : ''}${r.par ? ' · same periods as ' + esc(rows.filter(x => x.par === r.par && x !== r).map(x => x.subject).join(', ')) : r.alt ? ' · alternative to ' + esc(r.alt) + ': if both are taught, give it the same periods' : ''}</span></div>
           <input class="ttper" type="number" min="0" max="45" inputmode="numeric" value="${r.periods}" title="Periods a week">
-          <select class="ttt">${opts(teachers.map(t => [t.id, t.name + ' · ' + t.title + (t.kind === 'Community' ? ' (community)' : t.kind === 'Surplus' ? ' (surplus)' : '')]), r.teacher_id, gone ? '— left: reassign —' : '— not assigned —')}</select>
+          <select class="ttt">${opts(teachers.map(t => [t.id, t.name + ' · ' + t.title + (t.kind === 'Community' ? ' (community)' : t.kind === 'Contingent' ? ' (contingent paid)' : t.kind === 'Surplus' ? ' (surplus)' : '') + (TT.isTeaching(t) ? '' : ' · non-teaching')]), r.teacher_id, gone ? '— left: reassign —' : '— not assigned —')}</select>
           <div class="ttc" role="group" aria-label="Taught together with"><span class="muted">With</span>${others.map(o => `<button type="button" class="tcc${(r.combine || '').split(',').includes(o.key) ? ' on' : ''}" data-o="${esc(o.key)}" aria-pressed="${(r.combine || '').split(',').includes(o.key)}">${esc(TT.label(o))}</button>`).join('')}</div></div>`; }).join('')}</div>
       <div class="decide"><button class="btn" id="tsv">Save subjects and teachers</button></div></div>`;
     bindChips(); bindAdd(); bindMg();

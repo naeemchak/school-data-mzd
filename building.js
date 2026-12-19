@@ -167,12 +167,12 @@ BIND.building = () => {
     }, err => { gb.disabled = false; gb.textContent = 'Capture GPS position'; toast(err.code === 1 ? 'Location permission was refused. Allow it in the phone settings for this site.' : 'Position not found. Move to the open and try again.'); },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   };
-  $('#fsave').onclick = () => {
+  $('#fsave').onclick = async () => {
     const miss = B.missing();
     if (miss.length) { toast('Still needed: ' + miss.slice(0, 3).join(', ') + (miss.length > 3 ? '…' : '')); const s = B.sections().find(x => !B.done(x)); if (s) { B.sec = s.id; draw(); } return; }
     if (Number(B.data.classrooms_usable || 0) > Number(B.data.classrooms || 0)) { B.sec = 'B'; draw(); return toast('Usable classrooms cannot exceed the total'); }
     const data = {}; FAC.forEach(s => s.fields.forEach(f => { if (f.t === 'tri') ['u', 'x', 'r'].forEach(x => { data[f.k + '_' + x] = B.data[f.k + '_' + x] || ''; }); else if (f.t !== 'gps') data[f.k] = B.visible(f, B.data) && (!s.when || s.when(B.data)) ? (B.data[f.k] || '') : ''; }));
-    queue('saveFacilities', { emis: S.emis, data, gps: B.gps }, 'Building profile: ' + (inst().name || S.emis));
+    if (!(await queue('saveFacilities', { emis: S.emis, data, gps: B.gps }, 'Building profile: ' + (inst().name || S.emis)))) return;
     const d = D(); d.facilities = Object.assign({}, d.facilities || {}, data, B.gps ? { gps_lat: B.gps.lat, gps_lng: B.gps.lng, gps_acc: B.gps.acc, gps_at: B.gps.at } : {}, { status: role() !== 'SCHOOL' ? 'Approved' : inst().approver === 'DEO' ? 'Accepted' : 'Submitted', updated_on: today(), submitted_by: S.operator || '' });
     saveD(d); toast('Profile saved'); if (S.arg && S.arg.review) return; back();
   };

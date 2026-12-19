@@ -175,7 +175,7 @@ BIND.student = arg => {
     $('#snewbox').hidden = !cross;
     if (cross) { $('#snewt').textContent = 'Class ' + cls + ' is written in the ' + REG.RN[reg] + ' register. The student is admitted there under a new number; the old number ' + orig.num + ' stays in the record.'; if (!$('#snew').value) $('#snew').value = REG.nextAdm(reg); } };
   q('class').addEventListener('change', regUi); regUi();
-  form.onsubmit = e => {
+  form.onsubmit = async e => {
     e.preventDefault();
     const s = {}; form.querySelectorAll('[name]').forEach(el => { s[el.name] = el.value.trim(); });
     s.docs = [...$('#docs').querySelectorAll('button.on')].map(b => b.dataset.v).join(', ');
@@ -204,7 +204,7 @@ BIND.student = arg => {
       const dup = REG.students().find(x => x.name === s.name && x.father_name === s.father_name && x.dob === s.dob);
       if (dup && !form.dataset.force) { form.dataset.force = '1'; return toast('Same name, father and date of birth as Adm. ' + REG.show(dup.adm_no) + '. Press again if this is a different child.'); }
     }
-    queue('saveStudent', Object.assign({ emis: S.emis, mode: isNew ? 'new' : 'edit', student: s, force: form.dataset.force ? 1 : 0 }, newAdm ? { new_adm_no: REG.num(newAdm) } : {}), (isNew ? 'Admission: ' : 'Student: ') + s.name);
+    if (!(await queue('saveStudent', Object.assign({ emis: S.emis, mode: isNew ? 'new' : 'edit', student: s, force: form.dataset.force ? 1 : 0 }, newAdm ? { new_adm_no: REG.num(newAdm) } : {}), (isNew ? 'Admission: ' : 'Student: ') + s.name))) return;
     REG.put(Object.assign({ status: 'Enrolled', _pending: 1 }, s));
     if (newAdm) { const r = REG.get(); const x = r.students.find(y => y.adm_no === s.adm_no); if (x) { x.adm_history = (x.adm_history ? x.adm_history + '; ' : '') + REG.show(s.adm_no) + ' until ' + dmy(today()); x.adm_no = newAdm; } REG.set(r); }
     toast(isNew ? 'Admitted' : 'Saved'); back();
@@ -294,13 +294,13 @@ V.withdraw = arg => {
 BIND.withdraw = arg => {
   const f = $('#wf'), q = n => f.querySelector(`[name="${n}"]`);
   q('left_reason').onchange = () => { const v = q('left_reason').value; $('#wdrop').hidden = v !== 'Dropped out'; $('#wschool').hidden = v !== 'Transferred to another school'; $('#wother').hidden = !['Other', 'Migrated', 'Expelled'].includes(v); if (v === 'Transferred to another school') q('issue_slc').checked = true; };
-  f.onsubmit = e => {
+  f.onsubmit = async e => {
     e.preventDefault();
     const reason = q('left_reason').value; if (!reason) return toast('Choose the reason');
     const detail = reason === 'Dropped out' ? q('dropout').value : reason === 'Transferred to another school' ? q('left_to_school').value : q('left_other').value;
     if (reason === 'Dropped out' && !detail) return toast('Choose the dropout reason');
     const p = { emis: S.emis, adm_no: arg.adm_no, left_date: q('left_date').value, left_reason: reason, left_detail: detail, left_to_school: reason === 'Transferred to another school' ? detail : '', issue_slc: q('issue_slc').checked ? 1 : 0 };
-    queue('withdrawStudent', p, 'Left: ' + REG.show(arg.adm_no));
+    if (!(await queue('withdrawStudent', p, 'Left: ' + REG.show(arg.adm_no)))) return;
     REG.remove(arg.adm_no, { left_date: p.left_date, left_reason: reason, left_detail: detail, slc_no: p.issue_slc ? 'pending' : '' });
     toast(p.issue_slc ? 'Recorded. The SLC number appears after sending.' : 'Recorded'); S.stack.pop(); back();
   };
