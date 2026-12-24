@@ -28,7 +28,7 @@ const SHEET = (() => {
 /* ---------- what each entry looks like in plain words ---------- */
 const REVIEW = (() => {
   const ACTIONS = { saveEnrolment: 1, saveFees: 1, saveFeeOpening: 1, saveDeposit: 1, saveResults: 1, saveEmployee: 1, saveFamily: 1, updateHead: 1, saveFacilities: 1, saveStudent: 1,
-    withdrawStudent: 1, saveTeacherAttendance: 1, saveStudentAttendance: 1, saveMarks: 1, saveResultDecisions: 1, saveSMCMember: 1, saveSMCMeeting: 1, saveCommunityTeacher: 1, saveChallan: 1, depositChallan: 1 };
+    withdrawStudent: 1, saveTeacherAttendance: 1, saveStudentAttendance: 1, saveMarks: 1, saveResultDecisions: 1, saveSMCMember: 1, saveSMCMeeting: 1, saveCommunityTeacher: 1, saveChallan: 1, depositChallan: 1, saveChoices: 1 };
   const L = { adm_no: 'Admission No.', adm_date: 'Date of admission', dob: 'Date of birth', cnic: 'CNIC', bform: 'B-Form No.', father_cnic: 'Father’s CNIC', father_name: 'Father’s name',
     name_ur: 'Name in Urdu', father_name_ur: 'Father’s name in Urdu', bps: 'BPS', post_bps: 'Post BPS', own_bps: 'Own BPS', personal_bps: 'Personal BPS', own_designation: 'Own job title',
     designation: 'Post occupied', first_appt_date: 'First appointment', first_designation: 'First appointed as', first_bps: 'First BPS', joined_on: 'Joined this institution',
@@ -75,8 +75,13 @@ const REVIEW = (() => {
         + table(['Name', 'Status', 'Arrival', 'Departure'], p.rows.map(r => [emp(r.cnic), r.status + (r.leave_type ? ' (' + r.leave_type + ')' : ''), r.arrival || '', r.departure || ''])); },
     saveStudentAttendance: p => `<p><b>${esc(dmy(p.date))}</b>, Class ${esc(p.class)}${p.section ? '-' + esc(p.section) : ''}: ${p.absent.length} absent, ${p.leave.length} on leave${(p.half || []).length ? ', ' + p.half.length + ' half day' : ''}; everyone else present.</p>`
       + (p.absent.length ? `<p><b>Absent:</b> ${p.absent.map(kid).map(esc).join(', ')}</p>` : '') + (p.leave.length ? `<p><b>Leave:</b> ${p.leave.map(kid).map(esc).join(', ')}</p>` : '') + ((p.half || []).length ? `<p><b>Half day:</b> ${p.half.map(kid).map(esc).join(', ')}</p>` : ''),
-    saveMarks: p => `<p><b>${esc(p.subject)}</b> (out of ${esc(p.max)}), Class ${esc(p.class)}${p.section ? '-' + esc(p.section) : ''}, ${esc(p.exam)}</p>` + table(['Student', 'Marks'], p.rows.map(r => [kid(r.adm_no), r.v === '' ? '(cleared)' : r.v === 'A' ? 'Absent' : r.v])),
+    // v4Q.2: graded areas (co-curricular activities etc.) use A–D, where A is a grade, not "absent"
+    saveMarks: p => { const g = p.kind === 'grade';
+      return `<p><b>${esc(p.subject)}</b> (${g ? 'grade A, B, C or D' : 'out of ' + esc(p.max)}), Class ${esc(p.class)}${p.section ? '-' + esc(p.section) : ''}, ${esc(p.exam)}</p>`
+        + table(['Student', g ? 'Grade' : 'Marks'], p.rows.map(r => [kid(r.adm_no), 't' in r ? (r.t === 'A' ? 'Absent' : `theory ${r.t || '–'} + practical ${r.p || '–'}${r.v !== '' ? ' = ' + r.v : ' (result waits for both)'}`) : r.v === '' ? '(cleared)' : !g && r.v === 'A' ? 'Absent' : r.v])); },
     saveMarksMany: p => p.parts.map(x => F.saveMarks(x)).join(''),
+    // v4R: subject choices of a class-section
+    saveChoices: p => `<p>Class <b>${esc(p.class)}${p.section ? '-' + esc(p.section) : ''}</b>${p.group ? ' · ' + esc(p.group) : ''} · session ${esc(p.session)}</p>` + table(['Student', 'Elective subjects'], p.rows.map(r => [kid(r.adm_no), (r.subjects || []).join(', ') || '(none)'])),
     saveResultDecisions: p => `<p>${esc(p.exam)}, Class ${esc(p.class)}</p>` + table(['Student', 'Decision', 'Remarks'], p.rows.map(r => [kid(r.adm_no), r.decision || '', r.remark || r.remarks || ''])),
     saveSMCMember: p => p.remove ? '<p>This member is marked as former.</p>' : kv(p.member),
     saveSMCMeeting: p => kv(p.meeting),

@@ -32,18 +32,22 @@ const MK = {
     if (!d) { const st = REG.students().filter(s => s.class === c.class && (s.section || '') === (c.section || '')); d = { exam: c.exam, term1: /Term-2/.test(c.exam) ? c.exam.replace(/Term-2.*$/, 'Term-1') : '', students: st, marks: [], decisions: [], att: {}, offline: true }; }
     return d;
   },
-  put(d, exam, p, adm, v) {
+  put(d, exam, p, adm, v, tp) {
     const k = [exam, p.class, p.section || '', p.group || '', adm, p.subject].join('|'); let r = d.marks.find(x => x.key === k);
     if (!r) { r = { key: k, exam, class: p.class, section: p.section || '', group: p.group || '', adm_no: adm, subject: p.subject }; d.marks.push(r); }
-    Object.assign(r, { max: String(p.max || ''), kind: p.kind, obtained: String(v == null ? '' : v).toUpperCase() });
+    Object.assign(r, { max: String(p.max || ''), kind: p.kind, obtained: String(v == null ? '' : v).toUpperCase() }, tp ? { theory: tp.t, practical: tp.p } : {});
   },
+  /** v4R.1: theory and practical of a Class X science subject ({t, p}, '' when not entered) */
+  part(d, exam, adm, sub) { const r = (d.marks || []).find(x => x.exam === exam && x.adm_no === adm && x.subject === sub); return { t: (r && r.theory) || '', p: (r && r.practical) || '', old: r && !r.theory && r.obtained ? r.obtained : '' }; },
+  /** theory + practical → the stored mark: absent if theory is A, the sum when both are in, else '' (not entered yet) */
+  sum(t, p) { return t === 'A' ? 'A' : t !== '' && p !== '' ? String(Number(t) + Number(p)) : ''; },
   /** subjects for the class and group: [{s, max, kind}] fixed + electives added + graded areas */
   subjects(c, d) {
     const sc = SCHEME.forClass(c.class); if (!sc) return [];
     const g = sc.get(c.group || sc.groups[0]);
     const extra = LS.get('mkx_' + S.emis + '|' + c.class + '|' + (c.group || ''), []);
     (d ? d.marks : []).forEach(m => { if (m.kind !== 'grade' && !g.fixed.some(f => f[0] === m.subject) && !extra.some(e => e[0] === m.subject)) extra.push([m.subject, Number(m.max) || g.electiveMax || 100]); });
-    return g.fixed.map(([s, max]) => ({ s, max, kind: 'marks' })).concat(extra.map(([s, max]) => ({ s, max, kind: 'marks', elective: true })), g.grades.map(s => ({ s, max: '', kind: 'grade' })));
+    return g.fixed.map(([s, max]) => ({ s, max, kind: 'marks', parts: SCHEME.parts ? SCHEME.parts(c.class, s) : null })).concat(extra.map(([s, max]) => ({ s, max, kind: 'marks', elective: true })), g.grades.map(s => ({ s, max: '', kind: 'grade' })));
   },
   electives(c) { const sc = SCHEME.forClass(c.class); if (!sc) return { list: [], max: 0 }; const g = sc.get(c.group || sc.groups[0]); return { list: g.electives || [], max: g.electiveMax || 100 }; },
   students(c, d) {
@@ -55,6 +59,8 @@ const MK = {
     }
     return st.slice().sort((a, b) => (Number(a.roll_no) || 9999) - (Number(b.roll_no) || 9999) || a.name.localeCompare(b.name));
   },
+  /** v4R: the students who take a subject (an elective only those who chose it; students with no choices recorded are included) */
+  takers(c, d, x, st) { st = st || MK.students(c, d); if (!x.elective || typeof SCH === 'undefined') return st; const ses = SCH.ses(c.exam); return st.filter(s => SCH.takes(s.adm_no, x.s, ses)); },
   val(d, exam, adm, sub) { const m = d.marks.find(x => x.exam === exam && x.adm_no === adm && x.subject === sub); return m ? m.obtained : ''; },
   gradeOf(p) { const pass = MK.rules().pass_pct; return p >= 80 ? 'A+' : p >= 70 ? 'A' : p >= 60 ? 'B' : p >= 50 ? 'C' : p >= 40 ? 'D' : p >= pass ? 'E' : 'F'; },
   /** one subject: v1 Term-1, v2 this exam ('' none, 'A' absent) → null | {mark, pct, pass, absent} (Marks.gs subjResult_) */
@@ -75,16 +81,18 @@ const MK = {
   student(c, d, adm, subs, L, req) {
     const annual = /Term-2/.test(c.exam), t1 = MK.t1of(c, d);
     let got = 0, max = 0, fails = 0, missing = 0, t1missing = 0, el = 0, s1 = 0, s2 = 0, sm = 0; const failed = [], det = [];
+    const mine = typeof SCH !== 'undefined' ? SCH.of(adm, SCH.ses(c.exam)) : null;   // v4R: the student's own electives, when recorded
     subs.forEach(x => {
       const v2 = L[c.exam + '|' + adm + '|' + x.s] || '', v1 = t1 ? L[t1 + '|' + adm + '|' + x.s] || '' : '', r = MK.sres(v1, v2, x.max, annual);
-      if (!r) { if (!x.elective) missing++; return; }
+      if (!r) { if (!x.elective || (mine && mine.includes(x.s))) missing++; return; }
       if (x.elective) el++; if (annual && v1 === '') t1missing++;
       max += Number(x.max); got += r.mark; if (!r.pass) { fails++; failed.push(x.s); }
       const n1 = v1 !== '' && v1 !== 'A', n2 = v2 !== 'A', ch = annual && n1 && n2 ? Math.round((Number(v2) - Number(v1)) * 100 / x.max) : null;
       if (ch != null) { s1 += Number(v1); s2 += Number(v2); sm += Number(x.max); }
       det.push({ x, v1, v2, r, ch });
     });
-    if (req && el < req) missing += req - el;
+    if (!mine && req && el < req) missing += req - el;
+    if (mine && req && mine.length < req) missing += req - mine.length;
     const total = MK.ceil(got);
     return { got: total, max, pct: max ? Math.round(total * 1000 / max) / 10 : null, fails, failed, missing, t1missing, det, ch: sm ? Math.round((s2 - s1) * 100 / sm) : null };
   },
@@ -115,6 +123,12 @@ const MK = {
     const st = MK.students(c, d), subs = MK.subjects(c, d).filter(x => x.kind === 'marks' && (!x.elective || st.some(s => MK.val(d, exam, s.adm_no, x.s) !== '')));   // marked subjects, as in the officers' report
     const req = MK.req(c), el = MK.subjects(c, d).filter(x => x.kind === 'marks' && x.elective && st.some(s => MK.val(d, exam, s.adm_no, x.s) !== '')).length;
     const total = subs.filter(x => !x.elective).length + req, ok = x => st.length && st.every(s => MK.val(d, exam, s.adm_no, x.s) !== '');
+    // v4R: where every student's electives are recorded, each chosen elective counts once and is complete when all who take it have marks
+    if (typeof SCH !== 'undefined' && st.length && SCH.missing(c, st) === 0) {
+      const ses = SCH.ses(exam), chosen = [...new Set(st.flatMap(s => SCH.of(s.adm_no, ses) || []))], fx = MK.subjects(c, d).filter(x => x.kind === 'marks' && !x.elective);
+      const okE = e => st.filter(s => SCH.of(s.adm_no, ses).includes(e)).every(s => MK.val(d, exam, s.adm_no, e) !== '');
+      return { done: fx.filter(ok).length + chosen.filter(okE).length, total: fx.length + chosen.length, el: chosen.length };
+    }
     return { done: subs.filter(x => !x.elective && ok(x)).length + Math.min(req, subs.filter(x => x.elective && ok(x)).length), total, el };
   },
   /** class averages over every section of the class (d.peers from the server; this section's marks offline). Only where AVG_MIN or more sat */
@@ -191,12 +205,14 @@ BIND.marks = () => {
     if ($('#mg') && !c.group) { $('#mlist').innerHTML = `<p class="warn">Choose the group of Class ${esc(c.class)} (${esc(SCHEME.forClass(c.class).groups.join(', '))}); the subjects follow the Scheme of Studies for that group.</p>`; return; }
     $('#mlist').innerHTML = '<p class="muted">Loading…</p>';
     const d = await MK.load(c), subs = MK.subjects(c, d), st = MK.students(c, d), el = MK.electives(c);
-    const done = x => st.filter(s => MK.val(d, c.exam, s.adm_no, x.s) !== '').length;
+    const tk = x => MK.takers(c, d, x, st), done = x => tk(x).filter(s => MK.val(d, c.exam, s.adm_no, x.s) !== '').length;
+    const chMiss = el.list.length && typeof SCH !== 'undefined' ? SCH.missing(c, st.filter(s => s.class === c.class && (s.section || '') === (c.section || ''))) : 0;
     const pl = ex => { const p = MK.progress(c, d, ex), due = MK.due(ex); return `<div class="sub ${p.done < p.total ? 'warn' : ''}"><b>${esc(MK.title({ exam: ex }))}:</b> ${p.done} of ${p.total} subjects complete${due ? ' · last date ' + dmy(due) : ''}</div>`; };
     const t1 = MK.t1of(c, d);
-    $('#mlist').innerHTML = `<div class="actrow"><button class="btn" onclick="go('mresult')">Class result & result cards</button><button class="btn alt wideonly" onclick="go('mkgrid')">Enter as a grid</button><button class="btn alt" onclick="go('mpapers')">Exam papers</button></div>
+    $('#mlist').innerHTML = `<div class="actrow"><button class="btn" onclick="go('mresult')">Class result & result cards</button><button class="btn alt wideonly" onclick="go('mkgrid')">Enter as a grid</button><button class="btn alt" onclick="go('mpapers')">Exam papers</button>${el.list.length ? `<button class="btn alt" onclick="go('choices')">Subject choices</button>` : ''}</div>
+      ${chMiss ? `<div class="msg w">Subject choices are not recorded for ${chMiss} student${chMiss > 1 ? 's' : ''}: every elective lists the whole class and the result cannot tell a missing mark from a subject not taken. <a href="#" onclick="go('choices');return false">Record subject choices</a></div>` : ''}
       <p class="muted">${st.length} students${d.offline ? ' · offline: showing what is on this phone' : ''}</p>${st.length ? (t1 ? pl(t1) : '') + pl(c.exam) : ''}
-      <div class="list">${subs.map((x, k) => { const n = done(x); return `<div class="it tap" onclick="go('mksub',{k:${k}})"><div class="grow"><b>${esc(x.s)}</b><div class="sub">${x.kind === 'grade' ? 'graded A–D' : 'out of ' + x.max}${x.elective ? ' · elective' : ''}</div></div><span class="badge ${n === st.length && n ? 'o' : n ? 'w' : ''}">${n}/${st.length}</span><span class="chev">›</span></div>`; }).join('')}</div>
+      <div class="list">${subs.map((x, k) => { const n = done(x); return `<div class="it tap" onclick="go('mksub',{k:${k}})"><div class="grow"><b>${esc(x.s)}</b><div class="sub">${x.kind === 'grade' ? 'graded A–D' : 'out of ' + x.max}${x.elective ? ' · elective' : ''}</div></div><span class="badge ${n === tk(x).length && n ? 'o' : n ? 'w' : ''}">${n}/${tk(x).length}</span><span class="chev">›</span></div>`; }).join('')}</div>
       ${el.list.length ? `<label>${MK.req(c) ? 'Add the elective subject of this class (one is required)' : 'Add an elective / optional subject of this class'}</label><select id="mel">${opts(el.list.filter(x => !subs.some(s => s.s === x)).map(x => [x, SCHEME.label(x)]), '', '— choose to add —')}</select>` : ''}`;
     const m = $('#mel'); if (m) m.onchange = () => { if (!m.value) return; const k = 'mkx_' + S.emis + '|' + c.class + '|' + (c.group || ''); const x = LS.get(k, []); x.push([m.value, el.max]); LS.set(k, x); draw(); };
   };
@@ -209,15 +225,31 @@ V.mksub = arg => `<div class="card"><h2 id="mkt">Marks</h2><p class="muted" id="
   <div class="decide"><button class="btn" id="mksv">Save marks</button></div></div>`;
 BIND.mksub = async arg => {
   const c = MK.ctx(), d = await MK.load(c), x = MK.subjects(c, d)[arg.k]; if (!x) return back();
-  const st = MK.students(c, d);
+  const all = MK.students(c, d), st = MK.takers(c, d, x, all), others = all.filter(s => !st.includes(s));   // v4R: an elective lists those who chose it
   $('#mkt').textContent = x.s; $('#mkn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · ${x.kind === 'grade' ? 'grade A, B, C or D' : 'out of ' + x.max + ' · A for absent'}`;
-  $('#mkl').innerHTML = `<div class="mkrows">${st.map(s => `<div class="mkr"><span class="mkroll">${esc(s.roll_no || '')}</span><span class="grow"><b>${esc(s.name)}</b><small>${esc(REG.num(s.adm_no))}</small></span>
-    ${x.kind === 'grade' ? `<select data-a="${esc(s.adm_no)}">${opts(['', 'A', 'B', 'C', 'D'], MK.val(d, c.exam, s.adm_no, x.s))}</select>` : `<input data-a="${esc(s.adm_no)}" value="${esc(MK.val(d, c.exam, s.adm_no, x.s))}" inputmode="decimal" autocomplete="off" maxlength="5">`}</div>`).join('')}</div>`;
+  const P = x.parts, tpTag = s => { const q = MK.part(d, c.exam, s.adm_no, x.s), v = MK.val(d, c.exam, s.adm_no, x.s);
+      return q.old ? `saved before as a total of ${esc(q.old)}: enter theory and practical` : q.t === 'A' ? 'absent' : q.t !== '' && q.p === '' ? 'practical not entered: result waits' : v !== '' ? `total ${esc(v)} / ${x.max}${Number(q.t) < Math.ceil(P[0] * MK.rules().pass_pct / 100) ? ' · theory below pass mark' : ''}` : ''; };
+  if (P) $('#mkn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · theory out of ${P[0]} + practical out of ${P[1]} · A for absent`;
+  const row = s => P ? `<div class="mkr mkr2"><span class="mkroll">${esc(s.roll_no || '')}</span><span class="grow"><b>${esc(s.name)}</b><small>${esc(REG.num(s.adm_no))}</small><small class="tps">${tpTag(s)}</small></span>
+    <input data-a="${esc(s.adm_no)}" data-tp="t" aria-label="${esc(s.name)} theory" placeholder="T /${P[0]}" value="${esc(MK.part(d, c.exam, s.adm_no, x.s).t)}" inputmode="decimal" autocomplete="off" maxlength="5"><input data-a="${esc(s.adm_no)}" data-tp="p" aria-label="${esc(s.name)} practical" placeholder="P /${P[1]}" value="${esc(MK.part(d, c.exam, s.adm_no, x.s).p)}" inputmode="decimal" autocomplete="off" maxlength="5"></div>`
+    : `<div class="mkr"><span class="mkroll">${esc(s.roll_no || '')}</span><span class="grow"><b>${esc(s.name)}</b><small>${esc(REG.num(s.adm_no))}</small></span>
+    ${x.kind === 'grade' ? `<select data-a="${esc(s.adm_no)}">${opts(['', 'A', 'B', 'C', 'D'], MK.val(d, c.exam, s.adm_no, x.s))}</select>` : `<input data-a="${esc(s.adm_no)}" value="${esc(MK.val(d, c.exam, s.adm_no, x.s))}" inputmode="decimal" autocomplete="off" maxlength="5">`}</div>`;
+  $('#mkl').innerHTML = `${P ? `<div class="mkh2"><span>Theory</span><span>Practical</span></div>` : ''}<div class="mkrows">${st.map(row).join('')}</div>${!st.length ? `<p class="muted">No student of this class has chosen ${esc(x.s)}.</p>` : ''}
+    ${others.length ? `<details class="opener"><summary>Students who have not chosen ${esc(x.s)} (${others.length})</summary><div class="mkrows">${others.map(row).join('')}</div></details>` : ''}`;
   const ins = [...$('#mkl').querySelectorAll('[data-a]')];
   ins.forEach((el, k) => { el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || $('#mksv')).focus(); } };
-    el.oninput = () => { const v = el.value.trim().toUpperCase(); el.classList.toggle('bad', x.kind === 'marks' && v !== '' && v !== 'A' && !(Number(v) >= 0 && Number(v) <= x.max)); }; });
+    el.oninput = () => { const v = el.value.trim().toUpperCase(), mx = P ? P[el.dataset.tp === 'p' ? 1 : 0] : x.max; el.classList.toggle('bad', x.kind === 'marks' && v !== '' && v !== 'A' && !(Number(v) >= 0 && Number(v) <= mx)); }; });
   $('#mksv').onclick = async () => {
     const rows = []; let bad = '';
+    if (P) {   // v4R.1: Class X science, theory + practical
+      const by = {}; ins.forEach(el => { (by[el.dataset.a] = by[el.dataset.a] || {})[el.dataset.tp] = el.value.trim().toUpperCase(); if (el.classList.contains('bad')) bad = bad || el.closest('.mkr').querySelector('b').textContent; });
+      if (bad) return toast(`${bad}: theory 0 to ${P[0]}, practical 0 to ${P[1]}, or A for absent`);
+      Object.keys(by).forEach(a => { const q = MK.part(d, c.exam, a, x.s), t = by[a].t || '', pp = t === 'A' ? '' : (by[a].p || ''); if (t !== q.t || pp !== q.p) rows.push({ adm_no: a, t, p: pp, v: MK.sum(t, pp) }); });
+      if (!rows.length) return back();
+      const p = { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', subject: x.s, max: x.max, kind: x.kind, rows };
+      if (!(await queue('saveMarks', p, `Marks ${x.s} · Class ${c.class}`))) return;
+      rows.forEach(r => MK.put(d, c.exam, p, r.adm_no, r.v, { t: r.t, p: r.p })); MK.saveData(c, d); toast('Saved'); return back();
+    }
     ins.forEach(el => { const v = el.value.trim().toUpperCase(), old = MK.val(d, c.exam, el.dataset.a, x.s);
       if (x.kind === 'marks' && v && v !== 'A' && !(Number(v) >= 0 && Number(v) <= x.max)) bad = bad || el.closest('.mkr').querySelector('b').textContent;
       if (v !== old) rows.push({ adm_no: el.dataset.a, v }); });
@@ -225,7 +257,9 @@ BIND.mksub = async arg => {
     if (!rows.length) return back();
     const p = { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', subject: x.s, max: x.max, kind: x.kind, rows };
     if (!(await queue('saveMarks', p, `Marks ${x.s} · Class ${c.class}`))) return;
-    rows.forEach(r => MK.put(d, c.exam, p, r.adm_no, r.v)); MK.saveData(c, d); toast('Saved'); back();
+    rows.forEach(r => MK.put(d, c.exam, p, r.adm_no, r.v)); MK.saveData(c, d); toast('Saved');
+    if (x.elective && typeof SCH !== 'undefined') await SCH.offerAdd(c, x.s, rows.filter(r => r.v !== '').map(r => r.adm_no));   // v4R: never refused; offered once
+    back();
   };
 };
 
@@ -234,9 +268,9 @@ V.mkgrid = () => `<div class="card"><h2>Marks · whole class</h2><p class="muted
   <div class="decide"><button class="btn" id="mgsv">Save all marks</button></div></div>`;
 BIND.mkgrid = async () => {
   const c = MK.ctx(), d = await MK.load(c), subs = MK.subjects(c, d), st = MK.students(c, d);
-  $('#mgn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · A for absent; graded areas A–D. Tab or Enter moves to the next box.`;
+  $('#mgn').textContent = `${MK.title(c)} · Class ${c.class}${secPart(c.section)}${c.group ? ' · ' + c.group : ''} · A for absent; graded areas A–D. Tab or Enter moves to the next box.${subs.some(x => x.parts) ? ' Physics, Chemistry and Biology (theory + practical) are entered on each subject\'s own screen.' : ''}`;
   $('#mgt').innerHTML = `<thead><tr><th>Roll</th><th>Student</th>${subs.map(x => `<th title="${esc(x.s)}">${esc(x.s.length > 14 ? x.s.slice(0, 13) + '…' : x.s)}<br><small>${x.kind === 'grade' ? 'A–D' : '/' + x.max}</small></th>`).join('')}</tr></thead><tbody>
-    ${st.map(s => `<tr><td>${esc(s.roll_no || '')}</td><td><b>${esc(s.name)}</b></td>${subs.map((x, j) => `<td><input data-a="${esc(s.adm_no)}" data-j="${j}" value="${esc(MK.val(d, c.exam, s.adm_no, x.s))}" maxlength="5" autocomplete="off"></td>`).join('')}</tr>`).join('')}</tbody>`;
+    ${st.map(s => `<tr><td>${esc(s.roll_no || '')}</td><td><b>${esc(s.name)}</b></td>${subs.map((x, j) => { const no = x.elective && typeof SCH !== 'undefined' && !SCH.takes(s.adm_no, x.s, SCH.ses(c.exam)); if (x.parts) return `<td class="notake" title="Theory and practical are entered on the subject's own screen">${esc(MK.val(d, c.exam, s.adm_no, x.s) || '–')}</td>`; return `<td${no ? ' class="notake" title="Has not chosen this subject"' : ''}><input data-a="${esc(s.adm_no)}" data-j="${j}" value="${esc(MK.val(d, c.exam, s.adm_no, x.s))}" maxlength="5" autocomplete="off"${no ? ' placeholder="–"' : ''}></td>`; }).join('')}</tr>`).join('')}</tbody>`;
   const ins = [...$('#mgt').querySelectorAll('input')];
   ins.forEach((el, k) => { el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || $('#mgsv')).focus(); } };
     el.oninput = () => { const x = subs[el.dataset.j], v = el.value.trim().toUpperCase(); el.classList.toggle('bad', v !== '' && (x.kind === 'grade' ? !['A', 'B', 'C', 'D'].includes(v) : v !== 'A' && !(Number(v) >= 0 && Number(v) <= x.max))); }; });
@@ -248,7 +282,9 @@ BIND.mkgrid = async () => {
       return rows.length ? { emis: S.emis, exam: c.exam, class: c.class, section: c.section || '', group: c.group || '', subject: x.s, max: x.max, kind: x.kind, rows } : null; }).filter(Boolean);
     if (parts.length && typeof REVIEW !== 'undefined' && !(await REVIEW.ask('saveMarksMany', { parts }, `Marks · Class ${c.class}`))) return;
     parts.forEach(p => { n++; queue('saveMarks', p, `Marks ${p.subject} · Class ${c.class}`, { reviewed: true }); p.rows.forEach(r => MK.put(d, c.exam, p, r.adm_no, r.v)); });
-    MK.saveData(c, d); toast(n ? `Saved ${n} subject${n > 1 ? 's' : ''}` : 'Nothing changed'); back();
+    MK.saveData(c, d); toast(n ? `Saved ${n} subject${n > 1 ? 's' : ''}` : 'Nothing changed');
+    if (typeof SCH !== 'undefined') for (const p of parts) { const x = subs.find(y => y.s === p.subject); if (x && x.elective) await SCH.offerAdd(c, x.s, p.rows.filter(r => r.v !== '').map(r => r.adm_no)); }   // v4R
+    back();
   };
 };
 
@@ -419,7 +455,7 @@ const MKP = {
       const head = ['Roll', 'Adm. No.', 'Student'].concat(ms.map(x => x.s + ' /' + x.max), ['Total', '%', 'Grade', 'Result', 'Failed in'], posOn ? ['Pos.'] : []);
       const annual = /Term-2/.test(c.exam), avg = MK.avgs(c, d);
       // v4N.8.1: a failing mark carries *, the subjects failed are named, and a student with a subject not yet entered is "Incomplete" (no grade, no result)
-      const gap = r => ms.filter(x => !r.det.some(q => q.x.s === x.s)).length, none = MK.subjects(c, d).filter(x => x.kind === 'marks' && !x.elective && !ms.some(m => m.s === x.s)).map(x => x.s);
+      const gap = r => ms.filter(x => !r.det.some(q => q.x.s === x.s) && (!x.elective || typeof SCH === 'undefined' || SCH.takes(r.s.adm_no, x.s, SCH.ses(c.exam)))).length, none = MK.subjects(c, d).filter(x => x.kind === 'marks' && !x.elective && !ms.some(m => m.s === x.s)).map(x => x.s);
       rows.forEach(r => { r._gap = gap(r); });
       const short = n => n.length > 18 ? n.split(/[\s/&]+/).filter(Boolean).slice(0, 2).join(' ') : n;
       const body = rows.map(r => [r.s.roll_no || '', REG.num(r.s.adm_no), r.s.name].concat(ms.map(x => { const z = r.det.find(q => q.x.s === x.s); return !z ? '–' : z.v2 === 'A' ? 'A*' : (annual ? MK.fm(z.r.mark) : z.v2) + (z.r.pass ? '' : '*'); }), r._gap ? [fmtN(r.got) + '/' + fmtN(r.max), '', '–', 'Incomplete', ''] : [fmtN(r.got) + '/' + fmtN(r.max), r.pct, r.grade, r.result, r.failed.map(short).join(', ')], posOn ? [r._gap ? '' : r.position || ''] : []));

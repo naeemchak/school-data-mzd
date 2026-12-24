@@ -21,6 +21,9 @@ const SCHEME = (() => {
     'Hospitality & Hotel Management', 'Tourism Management', 'Fundamentals of IOT', 'Cloud Computing', 'Professional Cooking & Chef', 'Culinary Arts & Food Science',
     'Welding (Gas & Basic ARC)', 'Welding (Advanced ARC)', 'Woodworking Techniques & Practices', 'Wood Design & Manufacturing'];
   const core1112 = cls => [['Urdu', 100], ['English', 100], cls === 'XI' ? ['Islamiat / Religious Education', 50] : ['Pakistan Studies', 50], ['Understanding the Holy Quran / Ethics', 50]];
+  /* v4R.1 (DEO 23-12-2026, AJKBISE pattern): Physics, Chemistry and Biology are 60 theory in Class IX, and 60 theory + 30 practical
+     (the practical of both years, held by the Board in Class X) = 90 in Class X. Same rule on the server (Marks.gs sciMax_). */
+  const SCI = cls => cls === 'IX' ? 60 : 90;
   const ELECT_1112 = ['Physics', 'Chemistry', 'Biology', 'Mathematics', 'Statistics', 'Computer Science', 'Economics', 'Civics', 'Islamic History', 'Islamic Studies',
     'Health & Physical Education', 'History of Pakistan', 'Computer Graphics & Animation', 'Library Science', 'History of Kashmir', 'History of Modern World',
     'Geography', 'Psychology', 'Agriculture', 'Law & Judicial System', 'Philosophy', 'English Literature', 'Home Economics', 'History of Muslim India', 'Arabic',
@@ -44,9 +47,9 @@ const SCHEME = (() => {
       groups: ['Science', 'General (Humanities)', 'Matric Tech'],
       ttGroups: ['Science', 'General (Humanities)', SH, 'Matric Tech'],   // v4M.2: the timetable may also hold one section with both groups
       get: g => g === SH
-        ? { fixed: core910(cls).concat([['Mathematics', 75], ['Physics', 75], ['Chemistry', 75], ['Biology', 75], ['Computer Education & IT', 75], ['General Mathematics', 75], ['General Science', 75]]), electives: ELECT_910, electiveMax: 75, grades: G3 }
+        ? { fixed: core910(cls).concat([['Mathematics', 75], ['Physics', SCI(cls)], ['Chemistry', SCI(cls)], ['Biology', SCI(cls)], ['Computer Education & IT', 75], ['General Mathematics', 75], ['General Science', 75]]), electives: ELECT_910, electiveMax: 75, grades: G3 }
         : g === 'Science'
-        ? { fixed: core910(cls).concat([['Mathematics', 75], ['Physics', 75], ['Chemistry', 75], ['Biology', 75], ['Computer Education & IT', 75]]), electives: [], grades: G3 }
+        ? { fixed: core910(cls).concat([['Mathematics', 75], ['Physics', SCI(cls)], ['Chemistry', SCI(cls)], ['Biology', SCI(cls)], ['Computer Education & IT', 75]]), electives: [], grades: G3 }
         : g === 'Matric Tech'
           ? { fixed: core910(cls).concat([['General Mathematics', 75], ['General Science', 75]]), electives: TRADES_910, electiveMax: 75, grades: G3 }
           : { fixed: core910(cls).concat([['General Mathematics', 75], ['General Science', 75]]), electives: ELECT_910, electiveMax: 75, grades: G3 }
@@ -94,5 +97,7 @@ const SCHEME = (() => {
   function electiveCount(cls, group) { if (['VI', 'VII', 'VIII'].includes(cls)) return 1; if (['IX', 'X'].includes(cls)) return group === 'Science' ? 0 : 2; if (['XI', 'XII'].includes(cls)) return group === 'General Education' || !group ? 3 : 2; return 0; }
   /** name shown for a subject (stored names never change) */
   function label(s) { return ({ 'Advance Islamic Studies': 'Advance Islamic Studies (\u2068اسلامیات اختیاری\u2069)', 'Electrical Wiring': 'Electrical Wiring (Board subject)' })[s] || s; }
-  return { forClass, timetableSubjects, electiveCount, label, SH };
+  /** v4R.1: Class X Physics, Chemistry, Biology are entered as theory /60 + practical /30 (AJKBISE); same rule on the server (sciParts_) */
+  function parts(cls, sub) { return cls === 'X' && ['Physics', 'Chemistry', 'Biology'].includes(sub) ? [60, 30] : null; }
+  return { forClass, timetableSubjects, electiveCount, label, SH, parts };
 })();
